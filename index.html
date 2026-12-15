@@ -110,6 +110,7 @@
   .row{display:flex;align-items:center;gap:8px;margin:8px 0}
   .row label{flex:0 0 60px;color:var(--dim);font-size:12px}
   .row input[type=range]{flex:1;min-width:0;accent-color:var(--brand);height:18px}
+  [hidden]{display:none !important}
   .row select{
     flex:1;min-width:0;appearance:none;-webkit-appearance:none;
     background-color:var(--btn-bg);
@@ -246,6 +247,16 @@
     <input id="vol" type="range" min="0" max="200" step="1" value="100">
     <span class="val" id="volVal">100%</span>
   </div>
+  <div class="row">
+    <label>音频</label>
+    <button id="audioBtn" title="导入本地音频，击落方块时按顺序播放" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">导入音频…</button>
+    <button id="audioClear" title="移除音频" style="flex:0 0 auto" hidden>×</button>
+  </div>
+  <div class="row" id="audioRow" hidden>
+    <label></label>
+    <label class="chk"><input id="audioOn" type="checkbox" checked>击落方块时播放音乐</label>
+  </div>
+  <input id="audioFile" type="file" accept="audio/*" hidden>
   <div class="row">
     <label>主题</label>
     <button id="themeBtn" style="flex:1">深色</button>
@@ -595,7 +606,7 @@ function Pins(pattern, entrance, now, still){
     if (!hits.length) return;
     self.board.knocked_at = now;
     self.setRegions(true);
-    cues.push({ kind:'knock', x, width: self.view.w });
+    cues.push({ kind:'knock', x, width: self.view.w, count: hits.length });
   };
   self.unstack = function(i){
     const top = self.pins[i].on_composer, bucket = self.pins[i].bucket, level = self.pins[i].level;
@@ -1269,6 +1280,82 @@ const Sound = {
 
 window.__sound = Sound;
 
+// ── 音频导入：把用户自己的歌切成小片，每打掉一个方块播放下一片
+const MUSIC = {
+  buffer: null, name: '', gain: 1, pos: 0, grain: 0.2, spacing: 0.075,
+  queue: [], nextAt: 0, enabled: true
+};
+window.__music = MUSIC;
+
+// One full clear of the board plays (roughly) the whole song: grain = duration / pins.
+function musicGrain(){
+  const buf = MUSIC.buffer;
+  if (!buf) return 0.2;
+  const pins = state.pins ? state.pins.pins.length : 596;
+  return Math.max(0.07, Math.min(0.35, buf.duration / Math.max(1, pins)));
+}
+function refreshMusic(){
+  if (!MUSIC.buffer) return;
+  MUSIC.grain = musicGrain();
+}
+function musicLevelRms(buf){
+  let sum = 0, n = 0;
+  const step = Math.max(1, Math.floor(buf.length / 120000));
+  for (let ch = 0; ch < Math.min(buf.numberOfChannels, 2); ch++){
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i += step){ sum += d[i] * d[i]; n++; }
+  }
+  return Math.sqrt(sum / Math.max(1, n)) || 0.1;
+}
+function queueMusic(count){
+  if (!MUSIC.enabled || !MUSIC.buffer || !Sound.enabled) return;
+  const room = 40 - MUSIC.queue.length;
+  const n = Math.min(count, room);
+  for (let i = 0; i < n; i++) MUSIC.queue.push(1);
+}
+function playMusicSlice(at){
+  const buf = MUSIC.buffer, ctx = Sound.ctx;
+  if (!buf || !ctx) return;
+  const dur = Math.min(MUSIC.grain, buf.duration);
+  if (MUSIC.pos + dur > buf.duration) MUSIC.pos = 0;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const g = ctx.createGain();
+  const level = Math.max(0.0002, MUSIC.gain);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(level, at + 0.005);
+  g.gain.setValueAtTime(level, Math.max(at + 0.006, at + dur - 0.014));
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  src.connect(g); g.connect(Sound.bus);
+  src.start(at, MUSIC.pos, dur + 0.02);
+  MUSIC.pos += dur;
+  if (MUSIC.pos >= buf.duration - 0.001) MUSIC.pos = 0;
+}
+function pumpMusic(){
+  const ctx = Sound.ctx;
+  if (!ctx || !MUSIC.buffer || !MUSIC.queue.length) return;
+  const now = ctx.currentTime;
+  if (MUSIC.nextAt < now) MUSIC.nextAt = now;
+  let guard = 0;
+  while (MUSIC.queue.length && MUSIC.nextAt < now + 0.16 && guard++ < 8){
+    MUSIC.queue.shift();
+    playMusicSlice(MUSIC.nextAt);
+    MUSIC.nextAt += MUSIC.spacing;
+  }
+}
+function stopMusicQueue(){
+  MUSIC.queue.length = 0;
+  MUSIC.nextAt = 0;
+}
+function musicTakesCue(cue){
+  return MUSIC.enabled && !!MUSIC.buffer && Sound.enabled && cue.count > 0 &&
+    (cue.kind === 'knock' || cue.kind === 'brick');
+}
+function playCue(cue, now){
+  if (musicTakesCue(cue)){ queueMusic(cue.count); return; }
+  Sound.play(Sound.ask(cue, now));
+}
+
 // ─────────────────────────────────────────────────────────────── the page
 const bg = document.getElementById('bg');
 const stage = document.getElementById('stage');
@@ -1360,6 +1447,7 @@ function mountPins(entrance){
   state.pins.dropOut = state.dropOut;
   drawScratch = DRAW.newScratch();
   layoutPins();
+  if (MUSIC.buffer){ MUSIC.pos = 0; stopMusicQueue(); refreshMusic(); }
   state.dirty = true;
 }
 
@@ -1594,6 +1682,7 @@ function startGame(){
   const now = nowSec();
   resetFx();
   game.balls = []; game.powerups = []; game.toasts = []; game.aim = null;
+  if (MUSIC.buffer){ MUSIC.pos = 0; stopMusicQueue(); refreshMusic(); }
   game.on = true; game.over = false; game.score = 0; game.combo = 0; game.lives = BALL_LIVES;
   const P = paddleGeom();
   game.paddle = { x: P.x, w: P.w, y: P.y, h: P.h };
@@ -1908,7 +1997,7 @@ function stepBall(now, dt, cues){
         jitter(b);
         game.combo = Math.min(14, game.combo + 1);
         game.score += hit.count;
-        cues.push({ kind:'brick', x:b.x, width:vw, combo:game.combo });
+        cues.push({ kind:'brick', x:b.x, width:vw, combo:game.combo, count:hit.count });
         spawnPickup(b.x, b.y, now);
       }
       if (b.y - b.r > vh + 30){
@@ -2109,13 +2198,17 @@ function frame(ms){
     state.frames = 0; state.fpsAt = ms;
     statEl.textContent = state.fps + ' fps · ' + state.pins.pins.length + ' 块';
   }
+  // Music slices are scheduled ahead on the audio clock even when the board is idle.
+  pumpMusic();
   // A settled board with nothing new to show doesn't need a frame at all.
   if (!game.on && state.pins.settled(now) && !state.dirty) return;
   state.dirty = false;
   const cues = [];
   state.pins.step(now, dt, cues);
   if (game.on) stepBall(now, dt, cues);
-  for (const cue of cues) Sound.play(Sound.ask(cue, now));
+  for (const cue of cues){
+    playCue(cue, now);
+  }
   render(now);
   if (game.on) drawGameOverlay();
 }
@@ -2204,6 +2297,11 @@ const soundEl = document.getElementById('sound');
 const sfxPackEl = document.getElementById('sfxPack');
 const volEl = document.getElementById('vol');
 const volVal = document.getElementById('volVal');
+const audioBtn = document.getElementById('audioBtn');
+const audioFileEl = document.getElementById('audioFile');
+const audioClearEl = document.getElementById('audioClear');
+const audioOnEl = document.getElementById('audioOn');
+const audioRowEl = document.getElementById('audioRow');
 const ballBtn = document.getElementById('ball');
 const themeBtn = document.getElementById('themeBtn');
 
@@ -2341,6 +2439,55 @@ volEl.addEventListener('input', () => {
   volVal.textContent = volEl.value + '%';
   try { localStorage.setItem('pinboard-volume', volEl.value); } catch (_) {}
 });
+audioBtn.addEventListener('click', () => {
+  Sound.unlock();
+  audioFileEl.click();
+});
+audioFileEl.addEventListener('change', () => {
+  const f = audioFileEl.files && audioFileEl.files[0];
+  if (f) loadMusicFile(f);
+  audioFileEl.value = '';
+});
+audioClearEl.addEventListener('click', clearMusic);
+audioOnEl.addEventListener('change', () => {
+  MUSIC.enabled = audioOnEl.checked;
+  if (!MUSIC.enabled) stopMusicQueue();
+});
+
+async function loadMusicFile(file){
+  Sound.unlock();
+  const ctx = Sound.ctx;
+  if (!ctx){ audioBtn.textContent = '音频不可用'; return; }
+  const old = MUSIC.buffer ? MUSIC.name : '导入音频…';
+  audioBtn.textContent = '解码中…';
+  try {
+    const data = await file.arrayBuffer();
+    const buf = await new Promise((res, rej) => ctx.decodeAudioData(data, res, rej));
+    MUSIC.buffer = buf;
+    MUSIC.name = file.name;
+    MUSIC.gain = Math.max(0.05, Math.min(2.5, 0.09 / musicLevelRms(buf)));
+    MUSIC.pos = 0; MUSIC.nextAt = 0; MUSIC.queue.length = 0;
+    refreshMusic();
+    audioBtn.textContent = file.name;
+    audioBtn.title = file.name;
+    audioRowEl.hidden = false;
+    audioClearEl.hidden = false;
+    audioOnEl.checked = true;
+    MUSIC.enabled = true;
+  } catch (e){
+    audioBtn.textContent = '无法解码，换个格式试试';
+    audioBtn.title = file.name;
+    setTimeout(() => {
+      if (audioBtn.textContent === '无法解码，换个格式试试') audioBtn.textContent = old;
+    }, 2400);
+  }
+}
+function clearMusic(){
+  MUSIC.buffer = null; MUSIC.name = ''; MUSIC.queue.length = 0; MUSIC.pos = 0;
+  audioBtn.textContent = '导入音频…'; audioBtn.title = '';
+  audioRowEl.hidden = true; audioClearEl.hidden = true;
+  audioOnEl.checked = false; MUSIC.enabled = false;
+}
 
 function readImageFile(file){
   const img = new Image();
@@ -2398,7 +2545,7 @@ stage.addEventListener('pointerdown', e => {
     state.dirty = true;
     const cues = [];
     state.pins.pointerDown(x, y, nowSec(), cues);
-    for (const cue of cues) Sound.play(Sound.ask(cue, nowSec()));
+    for (const cue of cues) playCue(cue, nowSec());
   }
 });
 stage.addEventListener('pointermove', e => {
