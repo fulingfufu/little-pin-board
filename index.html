@@ -123,6 +123,15 @@
   .row select:hover{background-color:var(--btn-hover);border-color:var(--btn-hover-border)}
   .row select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2px rgba(226,106,52,.18)}
   .row select option{background:var(--panel-bg);color:var(--ink)}
+  /* 微信内置浏览器：不显示界面，只留一条提示 */
+  #wechatNotice{display:none}
+  html.in-wechat body::before{display:none}
+  html.in-wechat body > *:not(#wechatNotice){display:none !important}
+  html.in-wechat #wechatNotice{display:flex}
+  #wechatNotice{position:fixed;inset:0;z-index:200;align-items:center;justify-content:center;
+    padding:28px;text-align:center;background:var(--bg);color:var(--ink)}
+  #wechatNotice strong{display:block;font-size:18px;font-weight:600;margin-bottom:12px;letter-spacing:.02em}
+  #wechatNotice p{margin:0;color:var(--dim);font-size:13px;line-height:1.8}
   .row.disabled{opacity:.4;pointer-events:none}
   .val{flex:0 0 42px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-size:12px}
   .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
@@ -158,6 +167,10 @@
     button{padding:9px 10px;font-size:13px}
   }
 </style>
+<script>
+  // Early detection so WeChat's built-in browser never paints the board UI.
+  if (/MicroMessenger/i.test(navigator.userAgent)) document.documentElement.classList.add('in-wechat');
+</script>
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -268,11 +281,19 @@
   </div>
 </aside>
 <div id="drop">松手，图片就变成方块</div>
+<div id="wechatNotice">
+  <div>
+    <strong>请在手机官方浏览器打开</strong>
+    <p>微信内置浏览器无法正常使用这个页面。<br>点右上角「···」，选择「在浏览器打开」。</p>
+  </div>
+</div>
 <noscript><div style="padding:40px">需要开启 JavaScript。</div></noscript>
 
 <script>
 (function(){
 'use strict';
+// 微信内置浏览器：不初始化整个界面，只留提示
+if (document.documentElement.classList.contains('in-wechat')) return;
 
 // ─────────────────────────────────────────────────────── RNG (egg/src/rng.rs)
 // xorshift64*, the egg's `Fork::X64` stream; pins and sounds draw from the one stream.
@@ -1282,17 +1303,15 @@ window.__sound = Sound;
 
 // ── 音频导入：把用户自己的歌切成小片，每打掉一个方块播放下一片
 const MUSIC = {
-  buffer: null, name: '', gain: 1, pos: 0, grain: 0.2, spacing: 0.075,
+  buffer: null, name: '', gain: 1, pos: 0, grain: 0.05, spacing: 0.075,
   queue: [], nextAt: 0, enabled: true
 };
 window.__music = MUSIC;
 
 // One full clear of the board plays (roughly) the whole song: grain = duration / pins.
 function musicGrain(){
-  const buf = MUSIC.buffer;
-  if (!buf) return 0.2;
-  const pins = state.pins ? state.pins.pins.length : 596;
-  return Math.max(0.07, Math.min(0.35, buf.duration / Math.max(1, pins)));
+  // 每条音都是很短的一小片（约 0.05s），一按下去就是正常音量然后很快衰减掉
+  return 0.05;
 }
 function refreshMusic(){
   if (!MUSIC.buffer) return;
@@ -1323,8 +1342,7 @@ function playMusicSlice(at){
   const g = ctx.createGain();
   const level = Math.max(0.0002, MUSIC.gain);
   g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(level, at + 0.005);
-  g.gain.setValueAtTime(level, Math.max(at + 0.006, at + dur - 0.014));
+  g.gain.exponentialRampToValueAtTime(level, at + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
   src.connect(g); g.connect(Sound.bus);
   src.start(at, MUSIC.pos, dur + 0.02);
