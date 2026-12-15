@@ -1,0 +1,1840 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6f2e8">
+<title>Pin Board · OpenCode 解压板</title>
+<!--
+  Pin Board — a single-file browser port of the OpenCode (Rune) pin board:
+  features/egg/src/pins/{mod,machine,physics,draw}.rs and features/egg/src/sound/web.rs,
+  from https://github.com/anomalyco/opencode-rune (MIT).
+
+  MIT License — Copyright (c) 2026 Anomaly
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<style>
+  :root{
+    --bg:#f6f2e8;
+    --panel-line:#e3dbc9;
+    --ink:#22201d;
+    --dim:#837d70;
+    --brand:#e2622f;
+    --panel-bg:rgba(255,252,244,.88);
+    --panel-shadow:0 18px 50px rgba(84,72,48,.18);
+    --btn-bg:#fffdf7;
+    --btn-hover:#f4eee0;
+    --btn-hover-border:#d6ccb6;
+    --primary-ink:#fff8f1;
+    --grad-a:#fffdf7;
+    --grad-b:#f7f3ea;
+    --grad-c:#ece6d8;
+    --dot:#c6bda8;
+    --drop-bg:rgba(246,242,232,.82);
+    --toggle-bg:rgba(255,252,244,.92);
+  }
+  /* 陶黑：暖的、带一点米味的黑，不是纯黑 */
+  html[data-theme="dark"]{
+    --bg:#191510;
+    --panel-line:#342c23;
+    --ink:#ede4d6;
+    --dim:#9c9080;
+    --brand:#ff8a4c;
+    --panel-bg:rgba(26,21,17,.9);
+    --panel-shadow:0 18px 50px rgba(0,0,0,.5);
+    --btn-bg:#221c16;
+    --btn-hover:#2c241c;
+    --btn-hover-border:#3f3428;
+    --primary-ink:#1a1108;
+    --grad-a:#241d16;
+    --grad-b:#191511;
+    --grad-c:#110e0a;
+    --dot:#4a4034;
+    --drop-bg:rgba(25,21,16,.82);
+    --toggle-bg:rgba(26,21,17,.92);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;color:var(--ink);
+    font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;background:var(--bg)}
+  body::before{content:"";position:fixed;inset:0;
+    background:radial-gradient(1100px 720px at 50% -8%,var(--grad-a) 0%,var(--grad-b) 46%,var(--grad-c) 100%);z-index:-2}
+  #bg,#stage,#ui{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #ui{pointer-events:none}
+  #stage{cursor:crosshair}
+  #hint{
+    position:fixed;left:50%;bottom:16px;transform:translateX(-50%);
+    color:var(--dim);font-size:13px;letter-spacing:.02em;pointer-events:none;
+    transition:opacity .6s ease;user-select:none;text-align:center;padding:0 16px;white-space:nowrap
+  }
+  #hint.gone{opacity:0}
+  #panel{
+    position:fixed;top:14px;right:14px;width:270px;max-height:calc(100vh - 28px);overflow:auto;
+    background:var(--panel-bg);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    border:1px solid var(--panel-line);border-radius:14px;padding:12px 12px 10px;
+    box-shadow:var(--panel-shadow);z-index:10;
+    transition:transform .22s ease,opacity .22s ease
+  }
+  #panel.collapsed{transform:translateX(calc(100% + 20px));opacity:0;pointer-events:none}
+  #panelToggle{
+    position:fixed;top:14px;right:14px;z-index:11;width:38px;height:38px;border-radius:11px;
+    border:1px solid var(--panel-line);background:var(--toggle-bg);color:var(--ink);
+    cursor:pointer;font-size:15px;line-height:1;display:none;align-items:center;justify-content:center
+  }
+  #panelToggle.show{display:flex}
+  h1{font-size:11px;margin:0 0 10px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);font-weight:600}
+  .row{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .row label{flex:0 0 60px;color:var(--dim);font-size:12px}
+  .row input[type=range]{flex:1;min-width:0;accent-color:var(--brand);height:18px}
+  .row.disabled{opacity:.4;pointer-events:none}
+  .val{flex:0 0 42px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-size:12px}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  button{
+    appearance:none;border:1px solid var(--panel-line);background:var(--btn-bg);color:var(--ink);
+    padding:8px 10px;border-radius:9px;font-size:12.5px;cursor:pointer;
+    transition:background .15s,border-color .15s
+  }
+  button:hover{background:var(--btn-hover);border-color:var(--btn-hover-border)}
+  button.primary{background:var(--brand);border-color:var(--brand);color:var(--primary-ink);font-weight:600}
+  button.primary:hover{background:#f07442;border-color:#f07442}
+  .wide{grid-column:1/-1}
+  .sep{height:1px;background:var(--panel-line);margin:11px 0 3px}
+  .foot{display:flex;justify-content:space-between;align-items:center;color:var(--dim);font-size:11px;margin-top:9px;letter-spacing:.02em}
+  .foot a{color:var(--dim);text-decoration:none;border-bottom:1px dotted var(--dot)}
+  .foot a:hover{color:var(--ink)}
+  .chk{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:12px;cursor:pointer;user-select:none}
+  .row .chk{flex:1 1 auto;white-space:nowrap}
+  .chk input{accent-color:var(--brand)}
+  #drop{
+    position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;
+    background:var(--drop-bg);border:2px dashed var(--brand);color:var(--ink);font-size:15px
+  }
+  #drop.on{display:flex}
+  @media (max-width:640px){
+    #panel{width:calc(100vw - 24px);right:12px;top:auto;bottom:10px;max-height:48vh}
+    #panel.collapsed{transform:translateY(calc(100% + 24px))}
+    #panelToggle{top:auto;bottom:12px;right:12px}
+    #hint{bottom:62px}
+  }
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<canvas id="stage"></canvas>
+<canvas id="ui"></canvas>
+<div id="hint">点一下，或者按住拖动 —— 把方块打散</div>
+<button id="panelToggle" aria-label="设置">☰</button>
+
+<aside id="panel">
+  <h1>Pin Board</h1>
+
+  <div class="row">
+    <label>图案</label>
+    <button id="fileBtn" style="flex:1">上传图片…</button>
+    <button id="logoBtn" title="回到默认的这组字" style="flex:0 0 auto">默认</button>
+  </div>
+  <input id="file" type="file" accept="image/*" hidden>
+
+  <div class="row disabled" id="colsRow">
+    <label for="cols">密度</label>
+    <input id="cols" type="range" min="14" max="140" step="1" value="58">
+    <span class="val" id="colsVal">58</span>
+  </div>
+
+  <div class="sep"></div>
+
+  <div class="row">
+    <label for="radius">冲击范围</label>
+    <input id="radius" type="range" min="8" max="90" step="1" value="24">
+    <span class="val" id="radiusVal">24</span>
+  </div>
+  <div class="row">
+    <label for="gap" title="方块之间的缝，越大越粒粒分明">间距</label>
+    <input id="gap" type="range" min="8" max="46" step="1" value="24">
+    <span class="val" id="gapVal">24%</span>
+  </div>
+  <div class="row">
+    <label></label>
+    <label class="chk"><input id="fall" type="checkbox" checked>打掉后直接掉下去</label>
+  </div>
+  <div class="row">
+    <label for="power">力度</label>
+    <input id="power" type="range" min="180" max="1200" step="10" value="560">
+    <span class="val" id="powerVal">560</span>
+  </div>
+
+  <div class="btns">
+    <button id="reset">重置方块</button>
+    <button id="ball" class="primary">弹球</button>
+  </div>
+
+  <div class="sep"></div>
+  <div class="row">
+    <label>音效</label>
+    <label class="chk"><input id="sound" type="checkbox" checked>原版合成音</label>
+  </div>
+  <div class="row">
+    <label>主题</label>
+    <button id="themeBtn" style="flex:1">深色</button>
+  </div>
+
+  <div class="foot">
+    <span id="stat">— fps</span>
+    <a href="https://github.com/anomalyco/opencode-rune" target="_blank" rel="noopener noreferrer">opencode-rune · MIT</a>
+  </div>
+</aside>
+<div id="drop">松手，图片就变成方块</div>
+<noscript><div style="padding:40px">需要开启 JavaScript。</div></noscript>
+
+<script>
+(function(){
+'use strict';
+
+// ─────────────────────────────────────────────────────── RNG (egg/src/rng.rs)
+// xorshift64*, the egg's `Fork::X64` stream; pins and sounds draw from the one stream.
+const MASK64 = (1n << 64n) - 1n;
+const MULT64 = 0x2545F4914F6CDD1Dn;
+function step64(s){
+  s ^= s >> 12n;
+  s ^= (s << 25n) & MASK64;
+  s ^= s >> 27n;
+  return s & MASK64;
+}
+// One draw: advances the state, returns `[state, number in [0, 1)]`.
+function draw64(s){
+  const x = step64(s);
+  return [x, Number(((x * MULT64) & MASK64) >> 11n) / 9007199254740992.0];
+}
+const Rng = {
+  state: (BigInt(Math.floor(Date.now())) | 1n) & MASK64,
+  advance(n){
+    const s0 = this.state;
+    let s = s0;
+    for (let i = 0; i < n; i++) s = step64(s);
+    this.state = s;
+    return s0;
+  }
+};
+const rngNext = () => { const [x, v] = draw64(Rng.state); Rng.state = x; return v; };
+function forkAt(snapshot){
+  let s = snapshot;
+  return { next(){ const [x, v] = draw64(s); s = x; return v; } };
+}
+
+const FRAC_PI_2 = Math.PI / 2;
+const SQRT_2 = Math.SQRT2;
+function jsRound(v){ return Math.floor(v + 0.5); }
+function lerp(a, b, t){ return a + (b - a) * t; }
+// physics.rs `wrap_quarter`
+function wrapQuarter(a){
+  const m = ((((a + FRAC_PI_2 / 2) % FRAC_PI_2) + FRAC_PI_2) % FRAC_PI_2);
+  return m - FRAC_PI_2 / 2;
+}
+
+// ─────────────────────────────────────────────────── palette (draw.rs `Colors`)
+const SHADES = 16;
+const LOOSE = 4;
+const LIGHT = [0.552380364401192, -0.8335921862781622];
+
+function mix3(a, b, t){ return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
+function rgba(c, alpha){ return [jsRound(c[0]), jsRound(c[1]), jsRound(c[2]), alpha]; }
+
+function makeColors(bg, faint, muted, base, brand){
+  const levels = [bg, mix3(bg, faint, 0.5), muted, base, faint];
+  const black = [0, 0, 0];
+  const side = [], face = [];
+  for (let lv = 0; lv <= 4; lv++){
+    const s = [], f = [];
+    for (let i = 0; i <= SHADES; i++){
+      const t = i / SHADES;
+      s.push(rgba(mix3(black, levels[lv], 0.3 + 0.5 * t), 1));
+      f.push(rgba(mix3(levels[lv], brand, t * (lv === 1 ? 0.4 : 0.85)), 1));
+    }
+    side.push(s); face.push(f);
+  }
+  return {
+    side, face,
+    socket_rim: rgba(mix3(bg, black, 0.6), 1),
+    socket_floor: rgba(mix3(bg, black, 0.35), 1),
+    shadow: rgba(black, 0.3),
+    highlight: rgba([255, 255, 255], 0.2),
+    lowlight: rgba(black, 0.2)
+  };
+}
+// Two boards: cream paper with ink pins, and a warm "pottery" black with cream pins
+// (陶黑 — a black with some earth in it, not #000). Same 5 levels either way.
+const THEMES = {
+  light: { bg:[246,242,232], faint:[206,197,181], muted:[124,118,106], base:[30,29,27], brand:[226,106,52], ring:0.86, ringAlpha:0.6, meta:'#f6f2e8' },
+  dark:  { bg:[28,23,18],  faint:[70,60,48],      muted:[156,145,128], base:[239,230,216], brand:[255,138,76], ring:0.55, ringAlpha:0.7, meta:'#191510' }
+};
+let THEME = THEMES.light;
+let COLORS = makeColors(THEME.bg, THEME.faint, THEME.muted, THEME.base, THEME.brand);
+let PIN_RING = [THEME.bg[0] * THEME.ring, THEME.bg[1] * THEME.ring, THEME.bg[2] * THEME.ring, THEME.ringAlpha];
+let SOCKET = [0, 0, 0, 1];
+// The empty socket: the board's own colour nudged a few percent, nothing more.
+function socketColor(bg){
+  const lum = (bg[0] + bg[1] + bg[2]) / 3;
+  const toward = lum < 128 ? [255, 246, 232] : [0, 0, 0];
+  const c = mix3(bg, toward, lum < 128 ? 0.16 : 0.11);
+  return [jsRound(c[0]), jsRound(c[1]), jsRound(c[2]), 1];
+}
+function themePalette(name){
+  THEME = THEMES[name] || THEMES.light;
+  COLORS = makeColors(THEME.bg, THEME.faint, THEME.muted, THEME.base, THEME.brand);
+  PIN_RING = [THEME.bg[0] * THEME.ring, THEME.bg[1] * THEME.ring, THEME.bg[2] * THEME.ring, THEME.ringAlpha];
+  THEME.socket = socketColor(THEME.bg);
+}
+function shadeOf(v){ return jsRound(Math.min(1, Math.max(0, v)) * SHADES); }
+
+// A pin carrying its own colour (a picture's): the face lightens toward white, the sides are that
+// colour in shadow — the palette's rule, with the pin's colour in place of a letter's level.
+function faceColor(colors, p, shade){
+  if (!p.rgb) return colors.face[p.lv][shade];
+  const t = shade / SHADES;
+  return [lerp(p.rgb[0], 255, t * 0.78), lerp(p.rgb[1], 255, t * 0.78), lerp(p.rgb[2], 255, t * 0.78), 1];
+}
+function sideColor(colors, p, shade){
+  if (!p.rgb) return colors.side[p.lv][shade];
+  const t = shade / SHADES;
+  const k = 0.16 + 0.38 * t;
+  return [p.rgb[0] * k, p.rgb[1] * k, p.rgb[2] * k, 1];
+}
+
+// ───────────────────────────────────────────────────────── quads (draw.rs `Quads`)
+function quads(){
+  return {
+    list: [],
+    shadows: 0,
+    begin(){ this.list.length = 0; this.shadows = 0; },
+    push(x, y, u, v, c){
+      const a = c[3];
+      this.list.push(x, y, u[0], u[1], v[0], v[1],
+        (c[0] / 255) * a, (c[1] / 255) * a, (c[2] / 255) * a, a);
+    },
+    shadow(x, y, w, h, c){ this.push(x, y, [w, 0], [0, h], c); this.shadows = this.list.length / 10; },
+    rect(x, y, w, h, c){ this.push(x, y, [w, 0], [0, h], c); }
+  };
+}
+
+// ─────────────── the default board word: a 7x7 bold pixel font, doubled to a 78x14 board.
+// Two-cell stems make it read heavy instead of wiry, and hold ~600 pins instead of ~270.
+const FONT = {
+  C: ['0111110', '1111111', '1110000', '1110000', '1110000', '1111111', '0111110'],
+  H: ['1100011', '1100011', '1100011', '1111111', '1100011', '1100011', '1100011'],
+  I: ['1111111', '1111111', '0011100', '0011100', '0011100', '1111111', '1111111'],
+  L: ['1100000', '1100000', '1100000', '1100000', '1100000', '1111111', '1111111'],
+  S: ['0111111', '1111111', '1110000', '0111110', '0000011', '1111111', '1111110']
+};
+const WORD = 'CHILL';
+const GLYPH = 7, GLYPH_ROWS = 7, SCALE = 2, LETTER_GAP = 2;
+const WORD_COLS = WORD.length * GLYPH * SCALE + (WORD.length - 1) * LETTER_GAP;
+const WORD_ROWS = GLYPH_ROWS * SCALE;
+const REST_TILT = [0.42, 0.7];
+const REVEAL = 0.75;
+
+function defaultPattern(){
+  const cols = WORD_COLS, rows = WORD_ROWS;
+  const cells = new Uint8Array(cols * rows);
+  let at = 0;
+  for (const ch of WORD){
+    const glyph = FONT[ch];
+    for (let gy = 0; gy < GLYPH_ROWS; gy++){
+      for (let gx = 0; gx < GLYPH; gx++){
+        if (glyph[gy][gx] !== '1') continue;
+        for (let sy = 0; sy < SCALE; sy++){
+          for (let sx = 0; sx < SCALE; sx++){
+            cells[(gy * SCALE + sy) * cols + at + gx * SCALE + sx] = 3;
+          }
+        }
+      }
+    }
+    at += GLYPH * SCALE + LETTER_GAP;
+  }
+  return { cols, rows, cells, logo: true };
+}
+
+// ─────────────────────────────────────────── pin phases / machine (machine.rs)
+const Home = 0, Air = 1, Rest = 2, Return = 3, Out = 4;
+
+function newPin(c, r, lv){
+  return { c, r, lv, hx:0, hy:0, x:0, y:0, vx:0, vy:0, z:0, zv:0, e:0, rot:0, spin:0,
+    phase:Home, pop:0, pop_at:0, bucket:0, on_composer:false, level:0,
+    x0:0, y0:0, rot0:0, t0:0, duration:0, lift:0, fd:0, bd:1 };
+}
+
+// ─────────────────────────────────────── Pins (pins/mod.rs, physics.rs, machine.rs)
+function Pins(pattern, entrance, now, still){
+  const pins = [];
+  for (let r = 0; r < pattern.rows; r++){
+    for (let c = 0; c < pattern.cols; c++){
+      const i = r * pattern.cols + c;
+      const lv = pattern.cells[i];
+      if (!lv) continue;
+      const pin = newPin(c, r, lv);
+      if (pattern.colors) pin.rgb = [pattern.colors[i * 3], pattern.colors[i * 3 + 1], pattern.colors[i * 3 + 2]];
+      pins.push(pin);
+    }
+  }
+  const self = {
+    pins,
+    cols: pattern.cols, rows: pattern.rows,
+    view: { w:0, h:0, x0:0, y0:0, pitch:7, depth:12, size:6, activity:0,
+      composer:null, region:{x:0,y:0,w:0,h:0,full:false} },
+    board: { dragging:false, drag_x:0, drag_y:0, knocked_at:-99 },
+    entrance,
+    tilt: [REST_TILT[0], REST_TILT[1]],
+    pointer: { kind:'outside', x:0, y:0, lx:0, ly:0, vx:0, vy:0 },
+    piles_top: [], piles_floor: [],
+    born: now - (still ? REVEAL * 2 : 0),
+    still,
+    gameMode: false,
+    dropOut: false
+  };
+
+  self.layout = function(w, h, logo, composer){
+    const pitch = Math.max(3, Math.round(logo[2] / self.cols));
+    const x0 = Math.round(logo[0] + (logo[2] - pitch * self.cols) / 2);
+    const y0 = Math.round(logo[1] + (logo[3] - pitch * self.rows) / 2);
+    const v = self.view;
+    if (v.w === w && v.h === h && v.pitch === pitch && v.x0 === x0 && v.y0 === y0) return false;
+    v.w = w; v.h = h; v.pitch = pitch;
+      v.depth = pitch * 1.7;
+      v.size = pitch * (1 - state.pinGap / 100);
+    v.composer = composer;
+    v.x0 = x0; v.y0 = y0;
+    for (const p of self.pins){
+      p.hx = x0 + (p.c + 0.5) * pitch;
+      p.hy = y0 + (p.r + 0.5) * pitch;
+      if (p.phase === Home){ p.x = p.hx; p.y = p.hy; continue; }
+      if (p.phase !== Rest) continue;
+      p.phase = Air; p.vx = 0; p.vy = 0;
+    }
+    const buckets = Math.ceil(w / pitch) + 1;
+    self.piles_top = new Array(buckets).fill(0);
+    self.piles_floor = new Array(buckets).fill(0);
+    self.setRegions(homeCount(pins) < pins.length);
+    return true;
+  };
+  self.setRegions = function(full){
+    const v = self.view;
+    const margin = Math.ceil(v.pitch * 3 + v.depth * 1.5);
+    v.region = full
+      ? { x:0, y:0, w:Math.ceil(v.w), h:Math.ceil(v.h), full:true }
+      : { x:v.x0 - margin, y:v.y0 - margin,
+          w:Math.ceil(v.pitch * self.cols + margin * 2),
+          h:Math.ceil(v.pitch * self.rows + margin * 2), full:false };
+  };
+  self.age = now => now - self.born;
+  self.popOf = function(p, now){
+    if (p.pop === 0) return 0;
+    const t = now - p.pop_at;
+    return p.pop * (1 - Math.exp(-t * 22)) * Math.exp(-t * 2.6);
+  };
+  self.resting = p => p.phase === Home || p.phase === Out;
+  self.revealSpan = () => self.entrance === 'sweep' ? REVEAL : 1.3;
+  self.settled = function(now){
+    if (self.still) return true;
+    if (now - self.born < self.revealSpan() || self.board.dragging || self.view.activity > 1e-3) return false;
+    // Out pins still have to come back, so the board isn't settled while any is gone.
+    for (const p of self.pins) if (p.phase !== Home) return false;
+    return true;
+  };
+  self.composerSurface = function(){
+    const c = self.view.composer;
+    return c ? c[2] - self.view.depth * REST_TILT[1] : Infinity;
+  };
+  self.onComposer = function(bucket){
+    const x = (bucket + 0.5) * self.view.pitch;
+    const c = self.view.composer;
+    return !!c && x > c[0] + 2 && x < c[1] - 2;
+  };
+
+  // ── pointer input (pins/mod.rs `Pointer`)
+  self.pointerEntered = function(){
+    if (self.still) return;
+    const pt = self.pointer;
+    if (pt.kind === 'outside') pt.kind = 'entering';
+    else if (pt.kind === 'inside') pt.kind = 'reentering';
+  };
+  self.pointerMove = function(x, y){
+    if (self.still) return;
+    const pt = self.pointer;
+    if (pt.kind === 'outside' || pt.kind === 'entering' || pt.kind === 'reentering'){
+      pt.kind = 'inside'; pt.x = x; pt.y = y; pt.lx = x; pt.ly = y;
+      if (pt.vx === undefined) { pt.vx = 0; pt.vy = 0; }
+    } else {
+      pt.x = x; pt.y = y;
+    }
+  };
+  self.pointerLeave = function(){
+    if (self.board.dragging || self.still) return;
+    self.pointer.kind = 'outside';
+  };
+  self.pointerDown = function(x, y, now, cues){
+    if (self.still) return false;
+    const pt = self.pointer;
+    if (pt.kind === 'inside' || pt.kind === 'reentering'){ pt.x = x; pt.y = y; }
+    self.board.dragging = true;
+    self.board.drag_x = x; self.board.drag_y = y;
+    self.knock(x, y, KNOCK.radius, KNOCK.power, [0, 0], now, cues);
+    return true;
+  };
+  self.pointerUp = function(){ self.board.dragging = false; };
+
+  // ── physics.rs `knock`
+  self.knock = function(x, y, radius, power, carry, now, cues){
+    const hits = [];
+    for (let i = 0; i < self.pins.length; i++){
+      const p = self.pins[i];
+      if (Math.hypot(p.x - x, p.y - y) <= radius) hits.push(i);
+    }
+    for (const i of hits) if (self.pins[i].phase === Rest) self.unstack(i);
+    for (const i of hits){
+      const p = self.pins[i];
+      const dx = p.x - x, dy = p.y - y;
+      let dist = Math.hypot(dx, dy); if (dist === 0) dist = 1;
+      const f = 1 - dist / radius;
+      const home = p.phase === Home;
+      p.phase = Air;
+      p.e = 1;
+      p.vx = (home ? 0 : p.vx * 0.3) + (dx / dist) * power * f + carry[0] + (rngNext() - 0.5) * 60;
+      p.vy = (home ? 0 : Math.min(p.vy, 0) * 0.3) + (dy / dist) * power * f + carry[1]
+           - (home ? 220 : 420) - 380 * f;
+      p.spin += (rngNext() - 0.5) * 18;
+      p.pop = 0.35 + 0.65 * f;
+      p.pop_at = now;
+    }
+    if (!hits.length) return;
+    self.board.knocked_at = now;
+    self.setRegions(true);
+    cues.push({ kind:'knock', x, width: self.view.w });
+  };
+  self.unstack = function(i){
+    const top = self.pins[i].on_composer, bucket = self.pins[i].bucket, level = self.pins[i].level;
+    for (const o of self.pins){
+      if (o.phase !== Rest || o.on_composer !== top || o.bucket !== bucket || o.level < level) continue;
+      o.phase = Air;
+      o.vx = (rngNext() - 0.5) * 120;
+      o.vy = -80 - rngNext() * 120;
+      o.spin += (rngNext() - 0.5) * 6;
+    }
+    const heights = top ? self.piles_top : self.piles_floor;
+    heights[bucket] = Math.min(heights[bucket], level);
+  };
+  self.settle = function(i, start, top){
+    const len = top ? self.piles_top.length : self.piles_floor.length;
+    const height = n => top ? self.piles_top[n] : self.piles_floor[n];
+    let b = start;
+    for (let k = 0; k < 14; k++){
+      const options = [];
+      for (const o of [b - 1, b + 1]){
+        if (o >= 0 && o < len && (top && !self.onComposer(o) ? height(b) > 0 : height(o) < height(b))) options.push(o);
+      }
+      if (!options.length) continue;
+      b = options[Math.floor(rngNext() * options.length)];
+    }
+    const pitch = self.view.pitch;
+    if (top && !self.onComposer(b)){
+      const p = self.pins[i];
+      p.x = (b + 0.5) * pitch;
+      p.vx = (b < start ? -1 : 1) * 90;
+      p.vy = 0;
+      return;
+    }
+    const surface = top ? self.composerSurface() : self.view.h;
+    const heights = top ? self.piles_top : self.piles_floor;
+    const p = self.pins[i];
+    p.phase = Rest;
+    p.bucket = b;
+    p.on_composer = top;
+    p.level = heights[b];
+    p.x = (b + 0.5) * pitch;
+    p.y = surface - heights[b] * pitch - pitch / 2;
+    heights[b] += 1;
+  };
+  self.clearPiles = function(){ self.piles_top.fill(0); self.piles_floor.fill(0); };
+  self.returnPins = function(now, keep, colSpan, jitter, dur, lift){
+    self.clearPiles();
+    for (const p of self.pins){
+      if (!keep(p.phase)) continue;
+      p.phase = Return;
+      p.x0 = p.x; p.y0 = p.y; p.rot0 = p.rot;
+      const jit = jitter > 0 ? rngNext() * jitter : 0;
+      p.t0 = now + (p.c / self.cols) * colSpan + jit;
+      p.duration = dur[0] + rngNext() * dur[1];
+      p.lift = lift[0] + rngNext() * lift[1];
+    }
+  };
+  self.reassemble = function(now){
+    self.returnPins(now, ph => ph === Air || ph === Rest || ph === Out, 0.6, 0.1, [0.5, 0.25], [30, 70]);
+    self.board.knocked_at = now;
+  };
+
+  // ── physics.rs `step`
+  self.step = function(now, dt, cues){
+    if (self.still) return;
+    const active = self.gameMode ? null : stepPointer(self.pointer, dt);
+    const v = self.view;
+    const cx = v.x0 + (self.cols * v.pitch) / 2;
+    const cy = v.y0 + (self.rows * v.pitch) / 2;
+    const lean = 0.6;
+    let tx, ty;
+    if (active){
+      tx = lerp(REST_TILT[0], Math.max(-1, Math.min(1, ((cx - active[0]) / (v.w * 0.5)) * 1.4)), lean);
+      ty = lerp(REST_TILT[1], Math.max(-1, Math.min(1, ((cy - active[1]) / (v.h * 0.5)) * 1.4)), lean);
+    } else { tx = REST_TILT[0]; ty = REST_TILT[1]; }
+    const ease = 1 - Math.exp(-dt * 4);
+    self.tilt[0] += (tx - self.tilt[0]) * ease;
+    self.tilt[1] += (ty - self.tilt[1]) * ease;
+    // A held button keeps knocking along the drag path, spaced so it reads as a trail.
+    if (active && self.board.dragging &&
+        Math.hypot(active[0] - self.board.drag_x, active[1] - self.board.drag_y) > v.pitch * 1.2){
+      self.board.drag_x = active[0]; self.board.drag_y = active[1];
+      // The trail's radius follows the impact setting, so nothing visibly presses without flying.
+      self.knock(active[0], active[1], Math.max(14, KNOCK.radius * 0.7), 300,
+        [active[2] * 0.25, active[3] * 0.25], now, cues);
+    }
+    const cell = v.pitch;
+    // Hovering lights a wide halo; a held press only dips what is about to be knocked out,
+    // so a pin can never look pressed without leaving.
+    const sink = self.board.dragging ? Math.max(12, KNOCK.radius) : 55;
+    let air = 0, loose = 0;
+    let activity = Math.abs(tx - self.tilt[0]) + Math.abs(ty - self.tilt[1]) +
+      (active ? (Math.abs(active[2]) + Math.abs(active[3])) / 1000 : 0);
+    for (let i = 0; i < self.pins.length; i++){
+      const p = self.pins[i];
+      if (p.phase === Out){ loose++; continue; }
+      p.e *= Math.exp(-dt * 1.8);
+      if (p.pop !== 0 && now - p.pop_at > 1.5) p.pop = 0;
+      if (p.phase === Home){
+        if (self.gameMode){ p.z = 0; p.zv = 0; continue; }
+        const dist = active ? Math.hypot(p.hx - active[0], p.hy - active[1]) : Infinity;
+        const f = dist < sink ? 1 - dist / sink : 0;
+        const target = f * f * 0.9;
+        p.zv += ((target - p.z) * 260 - p.zv * 14) * dt;
+        p.z = Math.max(-0.8, Math.min(1, p.z + p.zv * dt));
+        activity = Math.max(activity, Math.abs(p.zv * 0.1 + (target - p.z)), p.e * 0.05);
+        continue;
+      }
+      if (p.phase === Rest){
+        loose++;
+        p.rot = wrapQuarter(p.rot) * Math.exp(-dt * 14);
+        continue;
+      }
+      if (p.phase === Return){
+        const k = (now - p.t0) / p.duration;
+        if (k < 0) continue;
+        if (k >= 1){
+          p.phase = Home;
+          p.x = p.hx; p.y = p.hy; p.vx = 0; p.vy = 0; p.rot = 0; p.spin = 0;
+          p.pop = 0; p.e = 0.9; p.z = -0.8; p.zv = 0;
+          cues.push({ kind:'slot', column:p.c, columns:self.cols, x:p.hx, width:v.w });
+          continue;
+        }
+        const rem = 1 - k;
+        const e = 1 - rem * rem * rem;
+        p.x = lerp(p.x0, p.hx, e);
+        p.y = lerp(p.y0, p.hy, e) - Math.sin(k * Math.PI) * p.lift;
+        p.rot = lerp(wrapQuarter(p.rot0), 0, e);
+        continue;
+      }
+      air++; loose++;
+      p.vy += 2400 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.spin * dt;
+      if (p.x < cell){ p.x = cell; p.vx = Math.abs(p.vx) * 0.5; }
+      if (p.x > v.w - cell){ p.x = v.w - cell; p.vx = -Math.abs(p.vx) * 0.5; }
+      if (self.gameMode || self.dropOut){
+        if (p.y > v.h + cell * 4) p.phase = Out;
+        continue;
+      }
+      if (p.vy <= 0 || self.popOf(p, now) >= 0.1) continue;
+      const bucket = Math.min(Math.max(0, Math.floor(p.x / cell)), self.piles_top.length - 1);
+      const topSurface = self.composerSurface() - self.piles_top[bucket] * cell;
+      const top = self.onComposer(bucket) && p.y - p.vy * dt + cell / 2 <= topSurface + 1;
+      const surface = top ? topSurface : v.h - self.piles_floor[bucket] * cell;
+      if (p.y + cell / 2 < surface) continue;
+      if (p.vy <= 260){ self.settle(i, bucket, top); continue; }
+      p.y = surface - cell / 2;
+      cues.push({ kind:'bounce', x:p.x, width:v.w, speed:p.vy });
+      p.vy = -p.vy * 0.34;
+      p.vx *= 0.55;
+      p.spin = -p.spin * 0.5 + (rngNext() - 0.5) * 4;
+    }
+    v.activity = activity;
+    const idle = now - self.board.knocked_at;
+    if (!self.gameMode && loose > 0 && !self.board.dragging && ((air === 0 && idle > 2) || idle > 6)){
+      self.reassemble(now);
+    }
+    if (v.region.full && homeCount(self.pins) === self.pins.length) self.setRegions(false);
+  };
+
+  // Everything loose flies home (machine.rs `Restore`'s wave, without the game).
+  self.reset = function(now){
+    self.returnPins(now, ph => ph !== Home, 0.18, 0.0, [0.28, 0.06], [24, 42]);
+    self.clearPiles();
+    self.board.knocked_at = now;
+    self.setRegions(true);
+  };
+  self.left = function(){ return homeCount(self.pins); };
+
+  // pins/mod.rs `collide`: the ball knocks out every pin within `blast` of its edge.
+  self.collide = function(x, y, radius, blast, vx, vy, now){
+    if (!self.gameMode) return null;
+    const half = self.view.size / 2;
+    const reach = radius + blast + half;
+    const struck = [];
+    let nx = 0, ny = 0, count = 0;
+    for (let i = 0; i < self.pins.length; i++){
+      const p = self.pins[i];
+      if (p.phase !== Home) continue;
+      const dx = x - p.hx, dy = y - p.hy;
+      if (Math.abs(dx) > reach || Math.abs(dy) > reach) continue;
+      const gx = dx - Math.max(-half, Math.min(half, dx));
+      const gy = dy - Math.max(-half, Math.min(half, dy));
+      if (Math.hypot(gx, gy) > radius + blast) continue;
+      struck.push(i);
+      if (Math.hypot(gx, gy) > radius) continue;
+      nx += dx; ny += dy; count++;
+    }
+    if (!count) return null;
+    nx /= count; ny /= count;
+    for (const i of struck){
+      const p = self.pins[i];
+      const dx = x - p.hx, dy = y - p.hy;
+      const dist = Math.hypot(dx, dy) || 1;
+      p.phase = Air;
+      p.e = 1;
+      p.vx = vx * 0.35 - (dx / dist) * 140 + (rngNext() - 0.5) * 160;
+      p.vy = vy * 0.35 - (dy / dist) * 140 - 180 - rngNext() * 180;
+      p.spin += (rngNext() - 0.5) * 22;
+      p.pop = 0.45 + rngNext() * 0.4;
+      p.pop_at = now;
+    }
+    self.setRegions(true);
+    return { nx, ny, count: struck.length };
+  };
+
+  // Brick Breaker: pins ignore the pointer, knocked ones fall off the panel.
+  self.setGame = function(now, on){
+    self.gameMode = on;
+    self.pointer.kind = 'outside';
+    if (on) self.returnPins(now, ph => ph !== Home, 0.2, 0.0, [0.35, 0.1], [20, 30]);
+    else self.reset(now);
+  };
+  return self;
+}
+
+function homeCount(pins){ let n = 0; for (const p of pins) if (p.phase === Home) n++; return n; }
+
+// pins/mod.rs `Pointer::step`
+function stepPointer(pt, dt){
+  if (pt.kind === 'inside'){
+    pt.vx += ((pt.x - pt.lx) / dt - pt.vx) * 0.5;
+    pt.vy += ((pt.y - pt.ly) / dt - pt.vy) * 0.5;
+    pt.lx = pt.x; pt.ly = pt.y;
+    return [pt.x, pt.y, pt.vx, pt.vy];
+  }
+  if (pt.kind === 'reentering'){
+    pt.vx *= 0.5; pt.vy *= 0.5;
+    return [pt.x, pt.y, pt.vx, pt.vy];
+  }
+  return null;
+}
+
+// ────────────────────────────────────── draw.rs: the board as filled parallelograms
+function starterDist(p){ return Math.hypot(p.c - 75, (p.r - 3) * 1.4); }
+// pins/mod.rs `chain_of`
+function chainOf(p, age){
+  const u = Math.max(0, Math.min(1, (age - (starterDist(p) / 76) * 0.62) / 0.36));
+  const rem = 1 - u;
+  return 1 - rem * rem * rem;
+}
+// pins/mod.rs `close_of`
+function closeOf(p, closeAge){
+  const u = Math.max(0, Math.min(1, (closeAge - (0.32 + ((76 - starterDist(p)) / 76) * 0.48)) / 0.32));
+  return 1 - u * u * (3 - 2 * u);
+}
+
+const DRAW = {
+  newScratch(){ return { band: [], orders: [[], [], [], []], loose: [], flat: [] }; },
+
+  draw(owner, now, colors, back, front, s){
+    back.begin();
+    DRAW.board(owner, now, colors, back, s);
+    const v = owner.view;
+    s.loose.length = 0;
+    owner.pins.forEach((p, i) => { if (!owner.resting(p)) s.loose.push([i, owner.popOf(p, now)]); });
+    for (const [i, pop] of s.loose){
+      const p = owner.pins[i];
+      const offset = v.depth * (0.35 + pop * 5);
+      const size = v.size;
+      back.rect(
+        p.x + owner.tilt[0] * v.depth - LIGHT[0] * offset - size / 2,
+        p.y + owner.tilt[1] * v.depth - LIGHT[1] * offset - size / 2,
+        size, size,
+        [0, 0, 0, colors.shadow[3] * (1 - pop * 0.65)]);
+    }
+    const [tx, ty] = owner.tilt;
+    s.flat.length = 0;
+    for (const [i, pop] of s.loose) if (pop <= 0.06) s.flat.push(i);
+    s.flat.sort((a, b) => {
+      const pa = owner.pins[a], pb = owner.pins[b];
+      const d = (pa.x * tx + pa.y * ty) - (pb.x * tx + pb.y * ty);
+      return (d < 0 ? -1 : d > 0 ? 1 : 0) || (a - b);
+    });
+    for (const i of s.flat) DRAW.cube(owner, back, i, 1, colors);
+    front.begin();
+    const loose = s.loose.filter(it => it[1] > 0.06);
+    loose.sort((a, b) => (a[1] - b[1]) || (a[0] - b[0]));
+    for (const [i] of loose) DRAW.cube(owner, front, i, 1, colors);
+    return loose.length > 0;
+  },
+
+  board(owner, now, colors, q, s){
+    const v = owner.view;
+    const sx = owner.tilt[0] >= 0 ? 1 : -1, sy = owner.tilt[1] >= 0 ? 1 : -1;
+    const ox = owner.tilt[0] * v.depth, oy = owner.tilt[1] * v.depth;
+    const half = v.size / 2, size = v.size;
+    const age = owner.age(now);
+    const sweep = owner.entrance === 'sweep';
+    const reach = p => sweep ? (age >= (p.c / owner.cols) * 0.45 ? 1 : 0) : chainOf(p, age);
+    for (const p of owner.pins){
+      if (p.phase !== Home) continue;
+      const g = reach(p);
+      if (g <= 0.05) continue;
+      const k = Math.min(1, g);
+      const sh = colors.shadow;
+      q.shadow(p.hx + ox * k - LIGHT[0] * 2.5 * k - half - 1,
+               p.hy + oy * k - LIGHT[1] * 2.5 * k - half - 1,
+               size + 2, size + 2,
+               [sh[0], sh[1], sh[2], sh[3] * k]);
+    }
+    // A knocked pin leaves a shallow imprint: the socket's outline at a whisper of contrast,
+    // so the hole reads without competing with the pins that are still there.
+    for (const p of owner.pins){
+      if (p.phase === Home) continue;
+      const inset = size * 0.06;
+      q.rect(p.hx + ox * 0.3 - half + inset, p.hy + oy * 0.3 - half + inset,
+             size - inset * 2, size - inset * 2, THEME.socket);
+    }
+    const key = (sx > 0 ? 1 : 0) + (sy > 0 ? 2 : 0);
+    if (s.orders[key].length !== owner.pins.length){
+      const order = [];
+      for (let i = 0; i < owner.pins.length; i++) order.push(i);
+      order.sort((a, b) => {
+        const pa = owner.pins[a], pb = owner.pins[b];
+        const d = (pa.c * sx + pa.r * sy) - (pb.c * sx + pb.r * sy);
+        return (d < 0 ? -1 : d > 0 ? 1 : 0) || (a - b);
+      });
+      s.orders[key] = order;
+    }
+    const sideX = sx > 0 ? jsRound(Math.max(0, LIGHT[0]) * SHADES) : 0;
+    const sideY = sy < 0 ? jsRound(Math.max(0, -LIGHT[1]) * SHADES) : 0;
+    let current = NaN;
+    s.band.length = 0;
+    const order = s.orders[key];
+    for (const i of order){
+      const p = owner.pins[i];
+      if (p.phase !== Home) continue;
+      const height = (p.lv === 1 ? 0.35 : 1) * (1 - Math.max(0, p.z)) + Math.max(0, -p.z) * 0.6;
+      if (sweep){
+        const grow = Math.max(0, Math.min(1, (age - (p.c / owner.cols) * 0.45) / 0.3));
+        if (grow === 0) continue;
+        p.bd = 1;
+        const rem = 1 - grow;
+        p.fd = 1 - height * (1 - rem * rem * rem);
+      } else {
+        const w = chainOf(p, age);
+        if (w <= 0.01) continue;
+        const g = Math.min(1, w);
+        p.bd = g;
+        p.fd = (1 - height) * g;
+        p.e = Math.max(p.e, Math.sin(g * Math.PI) * 0.85);
+      }
+      const k = p.c * sx + p.r * sy;
+      if (k !== current && s.band.length){
+        DRAW.flush(owner, q, s.band, colors, [sx, sy], [ox, oy], [sideX, sideY]);
+        s.band.length = 0;
+      }
+      current = k;
+      s.band.push(i);
+    }
+    if (s.band.length) DRAW.flush(owner, q, s.band, colors, [sx, sy], [ox, oy], [sideX, sideY]);
+  },
+
+  flush(owner, q, band, colors, sgn, o, side){
+    const v = owner.view;
+    const half = v.size / 2, size = v.size;
+    const sx = sgn[0], sy = sgn[1], ox = o[0], oy = o[1];
+    for (let lv = 1; lv <= 3; lv++){
+      for (const idx of band){
+        const p = owner.pins[idx];
+        if (p.lv !== lv) continue;
+        const fx = p.hx + ox * p.fd + sx * half;
+        q.push(fx, p.hy + oy * p.fd - half,
+          [ox * (p.bd - p.fd), oy * (p.bd - p.fd)], [0, size], sideColor(colors, p, side[0]));
+      }
+      for (const idx of band){
+        const p = owner.pins[idx];
+        if (p.lv !== lv) continue;
+        const fy = p.hy + oy * p.fd + sy * half;
+        q.push(p.hx + ox * p.fd - half, fy,
+          [size, 0], [ox * (p.bd - p.fd), oy * (p.bd - p.fd)], sideColor(colors, p, side[1]));
+      }
+    }
+    for (const idx of band){
+      const p = owner.pins[idx];
+      const x = p.hx + ox * p.fd - half, y = p.hy + oy * p.fd - half;
+      // A picture's pins get a 1px dark ring, so neighbours read as separate pins and not one slab.
+      if (p.rgb) q.rect(x - 0.8, y - 0.8, size + 1.6, size + 1.6, PIN_RING);
+      q.rect(x, y, size, size, faceColor(colors, p, shadeOf(Math.max(p.e, p.z))));
+    }
+    if (size < 5) return;
+    for (const idx of band){
+      const p = owner.pins[idx];
+      if (p.lv === 1) continue;
+      const x = p.hx + ox * p.fd - half, y = p.hy + oy * p.fd - half;
+      q.rect(x, y, size, 1, colors.highlight);
+      q.rect(x + size - 1, y + 1, 1, size - 1, colors.highlight);
+    }
+    for (const idx of band){
+      const p = owner.pins[idx];
+      if (p.lv === 1) continue;
+      const x = p.hx + ox * p.fd - half, y = p.hy + oy * p.fd - half;
+      q.rect(x, y + size - 1, size, 1, colors.lowlight);
+      q.rect(x, y, 1, size - 1, colors.lowlight);
+    }
+  },
+
+  cube(owner, layer, i, scale, colors){
+    const p = owner.pins[i];
+    const v = owner.view;
+    const lv = p.lv === 1 ? LOOSE : p.lv;
+    const radius = (v.size * scale) / SQRT_2;
+    const corners = [];
+    for (let j = 0; j < 4; j++){
+      const a = p.rot + Math.PI / 4 + (j * Math.PI) / 2;
+      corners.push([p.x + Math.cos(a) * radius, p.y + Math.sin(a) * radius]);
+    }
+    // A cube: the extrusion is as long as the face, along the board's lean.
+    const tl = Math.hypot(owner.tilt[0], owner.tilt[1]) || 1;
+    const thick = v.size * scale;
+    const ox = (owner.tilt[0] / tl) * thick, oy = (owner.tilt[1] / tl) * thick;
+    for (let j = 0; j < 4; j++){
+      const ax = corners[j][0], ay = corners[j][1];
+      const bx = corners[(j + 1) % 4][0], by = corners[(j + 1) % 4][1];
+      const nx = (ax + bx) / 2 - p.x, ny = (ay + by) / 2 - p.y;
+      if (nx * owner.tilt[0] + ny * owner.tilt[1] <= 0) continue;
+      const n = Math.hypot(nx, ny) || 1;
+      const shade = jsRound(Math.max(0, (nx * LIGHT[0] + ny * LIGHT[1]) / n) * SHADES);
+      layer.push(ax, ay, [bx - ax, by - ay], [ox, oy], sideColor(colors, p, shade));
+    }
+    const x = corners[0][0], y = corners[0][1];
+    layer.push(x, y, [corners[1][0] - x, corners[1][1] - y],
+      [corners[3][0] - x, corners[3][1] - y], faceColor(colors, p, shadeOf(p.e)));
+  }
+};
+
+// ──────────────────────────────────── sounds: egg/src/sound/web.rs, node for node
+const PENTATONIC = [0, 2, 4, 7, 9];
+function note(step){
+  const s = 74 + 12 * Math.floor(step / 5) + PENTATONIC[((step % 5) + 5) % 5] - 69;
+  return 440 * Math.pow(2, s / 12);
+}
+function panOf(x, width){ return width !== 0 ? (x / width) * 1.6 - 0.8 : 0; }
+
+const Sound = {
+  enabled: true,
+  ctx: null, bus: null, noise: null,
+  recent: [],
+  // sound/mod.rs `ask`: a sound's random numbers, drawn now; bursts capped.
+  ask(cue, now){
+    if (!this.enabled) return null;
+    if (cue.kind === 'bounce' || cue.kind === 'slot'){
+      const ms = now * 1000;
+      this.recent = this.recent.filter(t => ms - t <= 80);
+      if (this.recent.length >= 5) return null;
+      this.recent.push(ms);
+    }
+    const draws = cue.kind === 'sweep' ? 22 * 5
+      : (cue.kind === 'brick' || cue.kind === 'bounce') ? 2 : 1;
+    const random = forkAt(Rng.state);
+    Rng.advance(draws);
+    return { cue, random };
+  },
+  setEnabled(on){ this.enabled = on; },
+  // web.rs `audio`: the graph is made on the first sound after a person's input.
+  ready(){
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return this.ctx.state === 'running';
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    const ctx = new AC();
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -24;
+    limiter.ratio.value = 4;
+    limiter.connect(ctx.destination);
+    const master = ctx.createGain();
+    master.gain.value = 0.9;
+    master.connect(limiter);
+    const bus = ctx.createGain();
+    bus.connect(master);
+    const rate = ctx.sampleRate;
+    const len = Math.floor(rate * 1.2);
+    const impulse = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++){
+      const data = new Float32Array(len);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+      impulse.copyToChannel(data, ch);
+    }
+    const room = ctx.createConvolver();
+    room.buffer = impulse;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.18;
+    bus.connect(room); room.connect(wet); wet.connect(master);
+    const noise = ctx.createBuffer(1, rate, rate);
+    const nd = new Float32Array(rate);
+    for (let i = 0; i < rate; i++) nd[i] = Math.random() * 2 - 1;
+    noise.copyToChannel(nd, 0);
+    this.ctx = ctx; this.bus = bus; this.noise = noise;
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx.state === 'running';
+  },
+  play(sound){
+    if (!sound) return;
+    if (!this.ready()) return;
+    const cue = sound.cue;
+    const now = this.ctx.currentTime;
+    const rnd = sound.random;
+    try {
+      switch (cue.kind){
+        case 'sweep': this.sweep(cue.duration, cue.reverse, rnd); break;
+        case 'knock':
+          this.pebble(now, { freq:1100, q:2.2, gain:0.14, decay:0.05, pan:panOf(cue.x, cue.width), thud:95 }, rnd);
+          break;
+        case 'brick':
+          this.pebble(now, { freq:1300, q:2, gain:0.1, decay:0.04, pan:panOf(cue.x, cue.width), thud:110 }, rnd);
+          this.pebble(now + 0.004, { freq:note(Math.min(14, cue.combo)), q:16, gain:0.06,
+            decay:0.09, pan:panOf(cue.x, cue.width), thud:null }, rnd);
+          break;
+        case 'paddle':
+          this.pebble(now, { freq:520, q:1.4, gain:0.12, decay:0.05, pan:panOf(cue.x, cue.width), thud:72 }, rnd);
+          break;
+        case 'bounce':
+          this.pebble(now, { freq:2200 + rnd.next() * 1400, q:6,
+            gain:Math.min(0.07, 0.012 + cue.speed / 40000), decay:0.02,
+            pan:panOf(cue.x, cue.width), thud:null }, rnd);
+          break;
+        case 'slot':
+          this.pebble(now, { freq:note(Math.floor((cue.column / cue.columns) * 10)), q:14,
+            gain:0.05, decay:0.045, pan:panOf(cue.x, cue.width), thud:null }, rnd);
+          break;
+      }
+    } catch (e) { /* a closed context: nothing to do */ }
+  },
+  chain(nodes){ for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]); },
+  pebble(at, p, rnd){
+    const c = this.ctx;
+    const source = c.createBufferSource();
+    source.buffer = this.noise;
+    const band = c.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = p.freq;
+    band.Q.value = p.q;
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, at);
+    env.gain.exponentialRampToValueAtTime(p.gain, at + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + p.decay);
+    const pan = c.createStereoPanner();
+    pan.pan.value = Math.max(-0.9, Math.min(0.9, p.pan));
+    this.chain([source, band, env, pan, this.bus]);
+    source.start(at, rnd.next() * 0.8, p.decay + 0.02);
+    if (p.thud == null) return;
+    const body = c.createOscillator();
+    body.frequency.setValueAtTime(p.thud * 1.6, at);
+    body.frequency.exponentialRampToValueAtTime(p.thud, at + 0.03);
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(p.gain * 0.5, at + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + p.decay * 2.5);
+    this.chain([body, gain, pan]);
+    body.start(at);
+    body.stop(at + p.decay * 2.5 + 0.02);
+  },
+  sweep(duration, reverse, rnd){
+    const c = this.ctx;
+    const at = c.currentTime + 0.02;
+    const end = at + duration;
+    const source = c.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+    const grit = c.createBiquadFilter();
+    grit.type = 'bandpass'; grit.Q.value = 1.4;
+    grit.frequency.setValueAtTime(reverse ? 1500 : 260, at);
+    grit.frequency.exponentialRampToValueAtTime(reverse ? 260 : 1500, end);
+    const body = c.createBiquadFilter();
+    body.type = 'lowpass'; body.frequency.value = 2400;
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, at);
+    env.gain.exponentialRampToValueAtTime(0.03, at + 0.12);
+    env.gain.setValueAtTime(0.03, end - 0.18);
+    env.gain.exponentialRampToValueAtTime(0.0001, end + 0.12);
+    const pan = c.createStereoPanner();
+    pan.pan.setValueAtTime(-0.7, at);
+    pan.pan.linearRampToValueAtTime(0.7, end);
+    this.chain([source, grit, body, env, pan, this.bus]);
+    source.start(at);
+    source.stop(end + 0.15);
+    for (let i = 0; i < 22; i++){
+      const k = (i + rnd.next() * 0.6) / 22;
+      this.pebble(at + k * (duration - 0.1) + 0.06, {
+        freq: 1800 + rnd.next() * 1600,
+        q: 5,
+        gain: 0.02 + rnd.next() * 0.018,
+        decay: 0.02 + rnd.next() * 0.015,
+        pan: k * 1.4 - 0.7, thud: null
+      }, rnd);
+    }
+  }
+};
+
+window.__sound = Sound;
+
+// ─────────────────────────────────────────────────────────────── the page
+const bg = document.getElementById('bg');
+const stage = document.getElementById('stage');
+const ui = document.getElementById('ui');
+const bgCtx = bg.getContext('2d');
+const uiCtx = ui.getContext('2d');
+let ctx = null;                                        // Canvas2D fallback
+const GLR = location.search.indexOf('2d') >= 0 ? null : createGL(stage);   // WebGL2 when available
+if (!GLR) ctx = stage.getContext('2d', { alpha: true });
+window.__glr = GLR;
+let dpr = 1, vw = 0, vh = 0;
+
+const KNOCK = { radius: 24, power: 560 };
+let panelReserved = 0;
+const state = {
+  pattern: defaultPattern(),
+  image: null,
+  cols: WORD_COLS,
+  pinGap: 24,
+  dropOut: true,
+  pins: null,
+  t0: performance.now(),
+  lastMs: performance.now(),
+  still: !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches),
+  frames: 0, fpsAt: performance.now(), fps: 0,
+  interacted: false,
+  dirty: true
+};
+window.__pb = state;
+const back = quads(), front = quads();
+let drawScratch = DRAW.newScratch();
+const colorCache = new Map();
+
+function nowSec(){ return (performance.now() - state.t0) / 1000; }
+
+function cssSize(){
+  vw = stage.clientWidth || window.innerWidth;
+  vh = stage.clientHeight || window.innerHeight;
+}
+function resize(){
+  dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+  cssSize();
+  for (const c of [bg, stage, ui]){
+    c.width = Math.round(vw * dpr);
+    c.height = Math.round(vh * dpr);
+  }
+  layoutPins();
+  paintComposer();
+  drawGameOverlay();
+  state.dirty = true;
+}
+
+// The line the paddle (and the ball's floor) sits on; the board is laid out above it.
+function playBottom(){ return vh - Math.max(60, Math.min(96, vh * 0.13)); }
+function paddleGeom(){
+  const w = Math.max(84, Math.min(250, (vw - panelReserved) * 0.26));
+  const h = 14;
+  const y = playBottom() - h;
+  const x = game.paddle.x == null ? (vw - panelReserved - w) / 2 : game.paddle.x;
+  return { x, y, w, h };
+}
+
+// The wordmark's box (or the picture's) above the composer, pitch chosen to fill it.
+function layoutPins(){
+  const pins = state.pins;
+  if (!pins) return;
+  const availW = (vw - panelReserved) - Math.max(40, vw * 0.045) * 2;
+  const availH = playBottom() - 70;
+  const pitch = Math.max(3, Math.min(availW / pins.cols, availH / pins.rows, 46));
+  const W = pitch * pins.cols, H = pitch * pins.rows;
+  const x = Math.max(12, (vw - panelReserved - W) / 2);
+  const y = Math.max(18, (playBottom() - H) / 2 - 6);
+  pins.layout(vw, vh, [x, y, W, H], null);
+}
+
+function mountPins(entrance){
+  const now = nowSec();
+  state.pins = Pins(state.pattern, entrance, now, state.still);
+  state.pins.dropOut = state.dropOut;
+  drawScratch = DRAW.newScratch();
+  layoutPins();
+  state.dirty = true;
+}
+
+// ── rendering
+// Every pin is a parallelogram quad, the GPU's instance layout: origin, u, v, premultiplied colour
+// (10 floats). WebGL2 draws thousands of them per call; Canvas2D is the fallback.
+const QUAD_STRIDE = 40;
+
+function createGL(canvas){
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl2', { alpha:true, premultipliedAlpha:true, antialias:false, depth:false, stencil:false });
+  } catch (e) { gl = null; }
+  if (!gl) return null;
+  const VS = `#version 300 es
+    layout(location = 0) in vec2 i_origin;
+    layout(location = 1) in vec2 i_u;
+    layout(location = 2) in vec2 i_v;
+    layout(location = 3) in vec4 i_color;
+    uniform vec4 u_view;
+    uniform float u_scale;
+    out vec2 v_st;
+    out vec2 v_span;
+    out vec4 v_tint;
+    void main(){
+      vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+      vec2 du = i_u * u_scale;
+      vec2 dv = i_v * u_scale;
+      float area = max(abs(du.x * dv.y - du.y * dv.x), 1e-4);
+      vec2 span = vec2(area / max(length(dv), 1e-4), area / max(length(du), 1e-4));
+      vec2 st = mix(vec2(-1.0) / span, vec2(1.0) + vec2(1.0) / span, corner);
+      vec2 p = (i_origin - u_view.xy) * u_scale + du * st.x + dv * st.y;
+      gl_Position = vec4(p.x / u_view.z * 2.0 - 1.0, 1.0 - p.y / u_view.w * 2.0, 0.0, 1.0);
+      v_st = st;
+      v_span = span;
+      v_tint = i_color;
+    }`;
+  // The original's pins.wgsl: coverage is each pixel's overlap with the quad along both edges.
+  const FS = `#version 300 es
+    precision mediump float;
+    in vec2 v_st;
+    in vec2 v_span;
+    in vec4 v_tint;
+    out vec4 o_color;
+    void main(){
+      vec2 d = v_st * v_span;
+      vec2 c = clamp(min(d + 0.5, v_span) - max(d - 0.5, vec2(0.0)), vec2(0.0), vec2(1.0));
+      o_color = v_tint * (c.x * c.y);
+    }`;
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
+    return s;
+  };
+  let prog;
+  try {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link');
+  } catch (e) {
+    console.warn('pin board: WebGL2 unavailable, using Canvas2D —', e.message);
+    window.__glFail = e.message;
+    return null;
+  }
+  const R = {
+    gl, prog,
+    buf: gl.createBuffer(),
+    view: gl.getUniformLocation(prog, 'u_view'),
+    scale: gl.getUniformLocation(prog, 'u_scale'),
+    cap: 0,
+    scratch: new Float32Array(1024)
+  };
+  gl.useProgram(prog);
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.buf);
+  for (let i = 0; i < 4; i++){
+    gl.enableVertexAttribArray(i);
+    gl.vertexAttribDivisor(i, 1);
+  }
+  return R;
+}
+
+function glAttrs(R, firstQuad){
+  const gl = R.gl, base = firstQuad * QUAD_STRIDE;
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.buf);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, QUAD_STRIDE, base);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, QUAD_STRIDE, base + 8);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, QUAD_STRIDE, base + 16);
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, QUAD_STRIDE, base + 24);
+}
+
+function glUpload(R, list, count){
+  const gl = R.gl, need = count * 10;
+  if (need <= 0) return;
+  if (R.scratch.length < need){
+    let n = R.scratch.length;
+    while (n < need) n *= 2;
+    R.scratch = new Float32Array(n);
+  }
+  const s = R.scratch;
+  for (let i = 0; i < need; i++) s[i] = list[i];
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.buf);
+  if (R.cap < need){
+    gl.bufferData(gl.ARRAY_BUFFER, s.byteLength, gl.DYNAMIC_DRAW);
+    R.cap = s.length;
+  }
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, s, 0, need);
+}
+
+function glBatch(R, first, count, mode){
+  if (count <= 0) return;
+  const gl = R.gl;
+  glAttrs(R, first);
+  if (mode === 'max'){ gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE); }
+  else { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+}
+
+function drawGL(){
+  const R = GLR, gl = R.gl;
+  gl.viewport(0, 0, stage.width, stage.height);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(R.prog);
+  gl.uniform4f(R.view, 0, 0, stage.width, stage.height);
+  gl.uniform1f(R.scale, dpr);
+  const n = back.list.length / 10;
+  glUpload(R, back.list, n);
+  // Shadows first with MAX blending, so overlapping shadows merge instead of darkening.
+  glBatch(R, 0, back.shadows, 'max');
+  glBatch(R, back.shadows, n - back.shadows, 'over');
+  const m = front.list.length / 10;
+  if (m){
+    glUpload(R, front.list, m);
+    glBatch(R, 0, m, 'over');
+  }
+}
+
+function cssFor(r, g, b, a){
+  const ri = Math.max(0, Math.min(255, jsRound(r)));
+  const gi = Math.max(0, Math.min(255, jsRound(g)));
+  const bi = Math.max(0, Math.min(255, jsRound(b)));
+  const ai = Math.max(0, Math.min(255, jsRound(a * 255)));
+  const key = ((ri << 24) | (gi << 16) | (bi << 8) | ai) >>> 0;
+  let s = colorCache.get(key);
+  if (s === undefined){
+    s = 'rgba(' + ri + ',' + gi + ',' + bi + ',' + (ai / 255) + ')';
+    colorCache.set(key, s);
+  }
+  return s;
+}
+
+function paint(list, from, to, op){
+  if (!ctx) return;
+  ctx.globalCompositeOperation = op;
+  let last = null, lastFill = '';
+  const GROW = 0.35;   // each edge reaches a third of a pixel past itself; the gap stays open
+  for (let i = from; i < to; i++){
+    const o = i * 10;
+    const a = list[o + 9];
+    if (!(a > 0.004)) continue;
+    let ox = list[o], oy = list[o + 1];
+    let ux = list[o + 2], uy = list[o + 3], vx = list[o + 4], vy = list[o + 5];
+    // The shader grows each quad a pixel past every edge; so does this, so neighbours don't seam.
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (lu > 1e-4){ const sx = ux / lu * GROW, sy = uy / lu * GROW; ox -= sx; oy -= sy; ux += 2 * sx; uy += 2 * sy; }
+    if (lv > 1e-4){ const sx = vx / lv * GROW, sy = vy / lv * GROW; ox -= sx; oy -= sy; vx += 2 * sx; vy += 2 * sy; }
+    const fill = cssFor((list[o + 6] / a) * 255, (list[o + 7] / a) * 255, (list[o + 8] / a) * 255, a);
+    if (fill !== lastFill){ ctx.fillStyle = fill; lastFill = fill; }
+    ctx.setTransform(dpr * ux, dpr * uy, dpr * vx, dpr * vy, dpr * ox, dpr * oy);
+    ctx.fillRect(0, 0, 1, 1);
+    last = fill;
+  }
+}
+
+function paintComposer(){
+  bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bgCtx.clearRect(0, 0, vw, vh);
+}
+
+function render(now){
+  DRAW.draw(state.pins, now, COLORS, back, front, drawScratch);
+  if (GLR) { drawGL(); return; }
+  if (!ctx) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, stage.width, stage.height);
+  paint(back.list, 0, back.shadows, 'lighten');
+  paint(back.list, back.shadows, back.list.length / 10, 'source-over');
+  paint(front.list, 0, front.list.length / 10, 'source-over');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ── the loop
+// ── 弹球：the board becomes bricks, the composer's strip becomes the paddle
+const game = { on:false, ball:null, paddle:{ x:null, w:0, h:0, y:0 }, score:0, combo:0, over:false, lives:3 };
+window.__game = game;
+
+function startGame(){
+  const pins = state.pins;
+  if (!pins) return;
+  if (game.on){ endGame(); return; }
+  const now = nowSec();
+  game.on = true; game.over = false; game.score = 0; game.combo = 0; game.lives = BALL_LIVES;
+  const P = paddleGeom();
+  game.paddle = { x: P.x, w: P.w, y: P.y, h: P.h };
+  pins.setGame(now, true);
+  serveBall();
+  if (ballBtn) ballBtn.textContent = '结束弹球';
+  state.dirty = true;
+}
+
+function endGame(){
+  if (!game.on) return;
+  game.on = false; game.over = true; game.ball = null;
+  if (ballBtn) ballBtn.textContent = '弹球';
+  const pins = state.pins;
+  if (pins) pins.setGame(nowSec(), false);
+  drawGameOverlay();
+  state.dirty = true;
+}
+
+// The ball keeps one speed: no gravity, and every bounce is a pure reflection, so a long
+// rally never dies down and a fresh serve never feels weak.
+const BALL_SPEED = 520;
+const BALL_LIVES = 3;
+
+function keepSpeed(b){
+  const n = Math.hypot(b.vx, b.vy) || 1;
+  b.vx = b.vx / n * BALL_SPEED;
+  b.vy = b.vy / n * BALL_SPEED;
+  // Never let it end up rolling flat: a shallow ball would never come back down.
+  const minY = BALL_SPEED * 0.34;
+  if (Math.abs(b.vy) < minY){
+    b.vy = (b.vy < 0 ? -1 : 1) * minY;
+    const rest = Math.sqrt(Math.max(BALL_SPEED * BALL_SPEED - b.vy * b.vy, 1));
+    b.vx = (b.vx < 0 ? -1 : 1) * rest;
+  }
+}
+
+function serveBall(){
+  const pins = state.pins;
+  if (!pins) return;
+  const P = paddleGeom();
+  const r = Math.max(5, pins.view.pitch * 0.8);
+  // Up and to a side, at roughly 50-70 degrees, so the first bounce lands in the board.
+  const a = (50 + Math.random() * 20) * Math.PI / 180;
+  game.ball = { x: P.x + P.w / 2, y: P.y - 36, r,
+    vx: Math.cos(a) * BALL_SPEED * (Math.random() < 0.5 ? -1 : 1),
+    vy: -Math.sin(a) * BALL_SPEED };
+}
+
+function stepBall(now, dt, cues){
+  const b = game.ball, pins = state.pins;
+  if (!b || !pins) return;
+  const P = paddleGeom();
+  game.paddle.w = P.w; game.paddle.y = P.y; game.paddle.h = P.h;
+  const SUB = 3, h = dt / SUB;
+  for (let s = 0; s < SUB; s++){
+    b.x += b.vx * h;
+    b.y += b.vy * h;
+    const L = 12;
+    if (b.x < L + b.r){ b.x = L + b.r; b.vx = Math.abs(b.vx); keepSpeed(b); }
+    if (b.x > vw - L - b.r){ b.x = vw - L - b.r; b.vx = -Math.abs(b.vx); keepSpeed(b); }
+    if (b.y < L + b.r){ b.y = L + b.r; b.vy = Math.abs(b.vy); keepSpeed(b); }
+    // The paddle, where the composer's footprint used to be.
+    if (b.vy > 0 && b.y + b.r > P.y && b.y - b.r < P.y + P.h &&
+        b.x + b.r > P.x && b.x - b.r < P.x + P.w){
+      b.y = P.y - b.r;
+      const off = Math.max(-1, Math.min(1, (b.x - (P.x + P.w / 2)) / (P.w / 2)));
+      const a = (30 + Math.abs(off) * 40) * Math.PI / 180;   // 30-70 degrees off the paddle
+      b.vx = Math.sin(a) * BALL_SPEED * (off === 0 ? Math.sign(b.vx) || 1 : Math.sign(off));
+      b.vy = -Math.cos(a) * BALL_SPEED;
+      keepSpeed(b);
+      cues.push({ kind:'paddle', x:b.x, width:vw });
+    }
+    const hit = pins.collide(b.x, b.y, b.r, 12, b.vx, b.vy, now);
+    if (hit){
+      const n = Math.hypot(hit.nx, hit.ny) || 1;
+      const nx = -hit.nx / n, ny = -hit.ny / n;
+      const dot = b.vx * nx + b.vy * ny;
+      b.vx = b.vx - 2 * dot * nx;
+      b.vy = b.vy - 2 * dot * ny;
+      if (b.vy > -BALL_SPEED * 0.3) b.vy = -BALL_SPEED * 0.55;
+      keepSpeed(b);
+      game.combo = Math.min(14, game.combo + 1);
+      game.score += hit.count;
+      cues.push({ kind:'brick', x:b.x, width:vw, combo:game.combo });
+    }
+    if (b.y - b.r > vh + 30){
+      game.lives -= 1;
+      game.combo = 0;
+      if (game.lives > 0) serveBall(); else endGame();
+      return;
+    }
+  }
+  if (pins.left() === 0) endGame();
+}
+
+function drawGameOverlay(){
+  if (!uiCtx || !ui.width) return;
+  uiCtx.setTransform(1, 0, 0, 1, 0, 0);
+  uiCtx.clearRect(0, 0, ui.width, ui.height);
+  if (!game.on) return;
+  uiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const P = paddleGeom();
+  uiCtx.beginPath();
+  if (uiCtx.roundRect) uiCtx.roundRect(P.x, P.y, P.w, P.h, P.h / 2);
+  else uiCtx.rect(P.x, P.y, P.w, P.h);
+  uiCtx.fillStyle = dark ? 'rgba(52,43,33,.96)' : 'rgba(255,253,247,.96)';
+  uiCtx.fill();
+  uiCtx.strokeStyle = dark ? 'rgba(255,236,208,.18)' : 'rgba(120,108,88,.38)';
+  uiCtx.lineWidth = 1;
+  uiCtx.stroke();
+  uiCtx.fillStyle = 'rgba(226,106,52,.9)';
+  uiCtx.fillRect(P.x + P.w / 2 - 11, P.y + P.h - 4, 22, 2);
+  const b = game.ball;
+  if (b){
+    const c = THEME.brand;
+    uiCtx.beginPath();
+    uiCtx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    uiCtx.fillStyle = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+    uiCtx.fill();
+    uiCtx.beginPath();
+    uiCtx.arc(b.x - b.r * 0.32, b.y - b.r * 0.32, b.r * 0.3, 0, Math.PI * 2);
+    uiCtx.fillStyle = 'rgba(255,248,238,.75)';
+    uiCtx.fill();
+  }
+  if (state.pins){
+    uiCtx.fillStyle = dark ? 'rgba(236,228,214,.55)' : 'rgba(60,54,44,.55)';
+    uiCtx.font = '12px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif';
+    uiCtx.textBaseline = 'alphabetic';
+    uiCtx.fillText('剩余 ' + state.pins.left() + ' · 击落 ' + game.score, 18, P.y - 12);
+  }
+  // Lives, bottom left: one dot each, spent ones left as hollow rings.
+  const brand = THEME.brand;
+  const dim = dark ? 'rgba(236,228,214,.26)' : 'rgba(60,54,44,.22)';
+  for (let i = 0; i < BALL_LIVES; i++){
+    const cx = 26 + i * 20, cy = vh - 26;
+    uiCtx.beginPath();
+    uiCtx.arc(cx, cy, 6, 0, Math.PI * 2);
+    if (i < game.lives){
+      uiCtx.fillStyle = 'rgb(' + brand[0] + ',' + brand[1] + ',' + brand[2] + ')';
+      uiCtx.fill();
+    } else {
+      uiCtx.strokeStyle = dim;
+      uiCtx.lineWidth = 1.5;
+      uiCtx.stroke();
+    }
+  }
+}
+
+function frame(ms){
+  requestAnimationFrame(frame);
+  const now = nowSec();
+  let dt = (ms - state.lastMs) / 1000;
+  state.lastMs = ms;
+  if (!(dt > 0)) dt = 1 / 60;
+  if (dt > 1 / 30) dt = 1 / 30;
+  if (document.hidden) return;
+  state.frames++;
+  if (ms - state.fpsAt > 500){
+    state.fps = Math.round(state.frames * 1000 / (ms - state.fpsAt));
+    state.frames = 0; state.fpsAt = ms;
+    statEl.textContent = state.fps + ' fps · ' + state.pins.pins.length + ' 块';
+  }
+  // A settled board with nothing new to show doesn't need a frame at all.
+  if (!game.on && state.pins.settled(now) && !state.dirty) return;
+  state.dirty = false;
+  const cues = [];
+  state.pins.step(now, dt, cues);
+  if (game.on) stepBall(now, dt, cues);
+  for (const cue of cues) Sound.play(Sound.ask(cue, now));
+  render(now);
+  if (game.on) drawGameOverlay();
+}
+
+// ── pattern from a picture, and from the logo
+function pixelate(img){
+  const aspect = img.naturalWidth / img.naturalHeight;
+  let cols, rows;
+  if (state.pattern.logo){
+    const target = 1500;
+    cols = Math.max(16, Math.min(140, Math.round(Math.sqrt(target * aspect))));
+    rows = Math.max(4, Math.min(160, Math.round(cols / aspect)));
+    if (rows > 160){ rows = 160; cols = Math.max(8, Math.min(160, Math.round(rows * aspect))); }
+  } else {
+    cols = state.cols;
+    rows = Math.max(4, Math.min(200, Math.round(cols / aspect)));
+  }
+  cols = Math.max(8, Math.min(220, cols));
+  rows = Math.max(3, Math.min(220, rows));
+  // More cells than this and the per-frame quad build, not the GPU, is what costs; keep the grid sane.
+  const MAX_CELLS = 20000;
+  if (cols * rows > MAX_CELLS){
+    const k = Math.sqrt(MAX_CELLS / (cols * rows));
+    cols = Math.max(8, Math.round(cols * k));
+    rows = Math.max(3, Math.round(rows * k));
+  }
+  const tmp = document.createElement('canvas');
+  tmp.width = cols; tmp.height = rows;
+  const tctx = tmp.getContext('2d', { willReadFrequently: true });
+  tctx.clearRect(0, 0, cols, rows);
+  tctx.drawImage(img, 0, 0, cols, rows);
+  const data = tctx.getImageData(0, 0, cols, rows).data;
+  const cells = new Uint8Array(cols * rows);
+  const colors = new Uint8Array(cols * rows * 3);
+  for (let i = 0; i < cols * rows; i++){
+    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2], a = data[i * 4 + 3];
+    if (a < 40) continue;
+    cells[i] = 3;
+    // Lift the darkest values so a pin's colour survives its own shadow.
+    colors[i * 3] = Math.min(255, 26 + r * 0.92);
+    colors[i * 3 + 1] = Math.min(255, 26 + g * 0.92);
+    colors[i * 3 + 2] = Math.min(255, 26 + b * 0.92);
+  }
+  return { cols, rows, cells, colors, logo: false };
+}
+
+// ── UI
+const panel = document.getElementById('panel');
+const panelToggle = document.getElementById('panelToggle');
+const hint = document.getElementById('hint');
+const statEl = document.getElementById('stat');
+const dropEl = document.getElementById('drop');
+const fileEl = document.getElementById('file');
+const colsEl = document.getElementById('cols');
+const colsVal = document.getElementById('colsVal');
+const radiusEl = document.getElementById('radius');
+const radiusVal = document.getElementById('radiusVal');
+const gapEl = document.getElementById('gap');
+const gapVal = document.getElementById('gapVal');
+const fallEl = document.getElementById('fall');
+const powerEl = document.getElementById('power');
+const powerVal = document.getElementById('powerVal');
+const soundEl = document.getElementById('sound');
+const ballBtn = document.getElementById('ball');
+const themeBtn = document.getElementById('themeBtn');
+
+function setTheme(name){
+  document.documentElement.dataset.theme = name;
+  themePalette(name);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = THEME.meta;
+  if (themeBtn) themeBtn.textContent = name === 'dark' ? '浅色' : '深色';
+  try { localStorage.setItem('pinboard-theme', name); } catch (_) {}
+  state.dirty = true;
+  drawGameOverlay();
+  paintComposer();
+}
+
+ballBtn.addEventListener('click', () => startGame());
+themeBtn.addEventListener('click', () => {
+  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+});
+
+function toggleCustomRows(on){
+  for (const id of ['colsRow'])
+    document.getElementById(id).classList.toggle('disabled', !on);
+}
+
+function updateUploadUI(){
+  const custom = !state.pattern.logo;
+  toggleCustomRows(custom);
+  colsEl.value = state.pattern.cols;
+  colsVal.textContent = state.pattern.cols;
+}
+
+function applyPattern(pattern){
+  state.pattern = pattern;
+  mountPins('sweep');
+  updateUploadUI();
+}
+
+radiusEl.addEventListener('input', () => {
+  KNOCK.radius = Number(radiusEl.value);
+  radiusVal.textContent = KNOCK.radius;
+});
+gapEl.addEventListener('input', () => {
+  state.pinGap = Number(gapEl.value);
+  gapVal.textContent = state.pinGap + '%';
+  const p = state.pins;
+  if (p) p.view.size = p.view.pitch * (1 - state.pinGap / 100);
+  state.dirty = true;
+});
+fallEl.addEventListener('change', () => {
+  state.dropOut = fallEl.checked;
+  if (state.pins) state.pins.dropOut = state.dropOut;
+  state.dirty = true;
+});
+powerEl.addEventListener('input', () => {
+  KNOCK.power = Number(powerEl.value);
+  powerVal.textContent = KNOCK.power;
+});
+colsEl.addEventListener('input', () => {
+  if (!state.image){ colsEl.value = state.pattern.cols; return; }
+  colsVal.textContent = colsEl.value;
+  state.cols = Number(colsEl.value);
+  applyPattern(pixelate(state.image));
+});
+document.getElementById('logoBtn').addEventListener('click', () => {
+  state.image = null;
+  state.cols = WORD_COLS;
+  state.pattern = defaultPattern();
+  mountPins('sweep');
+  updateUploadUI();
+});
+document.getElementById('fileBtn').addEventListener('click', () => fileEl.click());
+fileEl.addEventListener('change', () => {
+  const f = fileEl.files && fileEl.files[0];
+  if (f) readImageFile(f);
+  fileEl.value = '';
+});
+document.getElementById('reset').addEventListener('click', () => {
+  mountPins(state.still ? 'sweep' : 'sweep');
+});
+soundEl.addEventListener('change', () => {
+  Sound.setEnabled(soundEl.checked);
+  if (soundEl.checked) Sound.resume();
+});
+
+function readImageFile(file){
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(img.src);
+    state.image = img;
+    const p = pixelate(img);
+    state.cols = p.cols;
+    applyPattern(p);
+  };
+  img.onerror = () => { URL.revokeObjectURL(img.src); };
+  img.src = URL.createObjectURL(file);
+}
+
+// drag and drop
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; dropEl.classList.add('on'); });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0){ dragDepth = 0; dropEl.classList.remove('on'); } });
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; dropEl.classList.remove('on');
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && f.type.startsWith('image/')) readImageFile(f);
+});
+
+// the canvas
+function pt(e){
+  const r = stage.getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+}
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (!state.pins) return;
+  if (game.on) return;
+  if (!state.interacted){ state.interacted = true; hint.classList.add('gone'); }
+  if (e.pointerType !== 'mouse' || e.button === 0){
+    try { if (stage.setPointerCapture && e.pointerId != null) stage.setPointerCapture(e.pointerId); } catch (_) {}
+    const [x, y] = pt(e);
+    state.pins.pointerMove(x, y);           // touch has no hover before the press
+    state.dirty = true;
+    const cues = [];
+    state.pins.pointerDown(x, y, nowSec(), cues);
+    for (const cue of cues) Sound.play(Sound.ask(cue, nowSec()));
+    // A person's input lets the Web Audio graph start.
+    Sound.ready();
+  }
+});
+stage.addEventListener('pointermove', e => {
+  if (!state.pins) return;
+  const [x, y] = pt(e);
+  if (game.on){
+    const w = paddleGeom().w;
+    game.paddle.x = Math.max(8, Math.min(vw - 8 - w, x - w / 2));
+    state.dirty = true;
+    return;
+  }
+  state.pins.pointerMove(x, y);
+  state.dirty = true;
+  if (state.interacted) hint.classList.add('gone');
+});
+function endPointer(e){
+  if (!state.pins) return;
+  if (game.on) return;
+  state.pins.pointerUp();
+  state.dirty = true;
+  if (e.pointerType !== 'mouse') state.pins.pointerLeave();
+}
+stage.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointercancel', endPointer);
+stage.addEventListener('pointerleave', () => { if (state.pins && !game.on){ state.pins.pointerLeave(); state.dirty = true; } });
+
+// panel collapse
+function isNarrow(){ return window.innerWidth <= 640; }
+function claimSpace(){
+  panelReserved = (!isNarrow() && !panel.classList.contains('collapsed')) ? 292 : 0;
+}
+function setPanel(open){
+  panel.classList.toggle('collapsed', !open);
+  panelToggle.classList.toggle('show', !open);
+  claimSpace();
+  resize();
+}
+panelToggle.addEventListener('click', () => setPanel(true));
+if (isNarrow()) setPanel(false);
+
+window.addEventListener('resize', () => {
+  if (isNarrow() && !panel.classList.contains('collapsed')) setPanel(false);
+  claimSpace();
+  resize();
+});
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden){ state.lastMs = performance.now(); }
+});
+
+// ── boot
+let bootTheme = 'light';
+try { bootTheme = localStorage.getItem('pinboard-theme') || 'light'; } catch (_) {}
+claimSpace();
+resize();
+setTheme(bootTheme);
+mountPins('sweep');
+state.lastMs = performance.now();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
