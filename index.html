@@ -1179,7 +1179,9 @@ function paddleGeom(){
   const w = Math.max(84, Math.min(250, (vw - panelReserved) * 0.26));
   const h = 14;
   const y = playBottom() - h;
-  const x = game.paddle.x == null ? (vw - panelReserved - w) / 2 : game.paddle.x;
+  let x = game.paddle.x == null ? (vw - panelReserved - w) / 2 : game.paddle.x;
+  const F = game.frame;
+  if (F) x = Math.max(F.left, Math.min(F.right - w, x));
   return { x, y, w, h };
 }
 
@@ -1406,6 +1408,8 @@ function render(now){
 // ── 弹球：the board becomes bricks, the composer's strip becomes the paddle
 const game = { on:false, ball:null, paddle:{ x:null, w:0, h:0, y:0 }, score:0, combo:0, over:false, lives:3 };
 window.__game = game;
+game.phase = 'idle';   // idle → ready (ball parked on the paddle) → playing
+game.frame = null;
 
 function startGame(){
   const pins = state.pins;
@@ -1416,7 +1420,8 @@ function startGame(){
   const P = paddleGeom();
   game.paddle = { x: P.x, w: P.w, y: P.y, h: P.h };
   pins.setGame(now, true);
-  serveBall();
+  game.frame = boardFrame();      // the board's own box, not the window's
+  parkBall();                     // the ball waits on the paddle until the player says go
   if (ballBtn) ballBtn.textContent = '结束弹球';
   state.dirty = true;
 }
@@ -1435,6 +1440,56 @@ function endGame(){
 // rally never dies down and a fresh serve never feels weak.
 const BALL_SPEED = 520;
 const BALL_LIVES = 3;
+// A few degrees of slop on every bounce, so the same shot never repeats and rallies stay alive.
+const BALL_JITTER = 0.10;
+const DEG = Math.PI / 180;
+
+// The play frame: the block pattern's own bounding box, so the ball can never wander off into
+// empty paper where there is nothing to hit.
+function boardFrame(){
+  const pins = state.pins;
+  if (!pins) return { left: 0, right: vw, top: 0 };
+  const half = pins.view.size / 2;
+  let left = Infinity, right = -Infinity, top = Infinity;
+  for (const p of pins.pins){
+    if (p.hx - half < left) left = p.hx - half;
+    if (p.hx + half > right) right = p.hx + half;
+    if (p.hy - half < top) top = p.hy - half;
+  }
+  const pad = Math.max(10, pins.view.pitch * 1.6);
+  return { left: left - pad, right: right + pad, top: top - pad };
+}
+
+// Rotate the ball's heading by a little, then put the speed back: direction changes, energy doesn't.
+function jitter(b){
+  const a = Math.atan2(b.vy, b.vx) + (Math.random() - 0.5) * 2 * BALL_JITTER;
+  b.vx = Math.cos(a) * BALL_SPEED;
+  b.vy = Math.sin(a) * BALL_SPEED;
+  keepSpeed(b);
+}
+
+function parkBall(){
+  const pins = state.pins;
+  if (!pins) return;
+  const P = paddleGeom();
+  const r = Math.max(5, pins.view.pitch * 0.8);
+  const pillH = 32;
+  game.ball = { x: P.x + P.w / 2, y: P.y + P.h - pillH - r - 6, r, vx: 0, vy: 0 };
+  game.phase = 'ready';
+}
+
+// Straight up, give or take 30 degrees — the player still chooses where to be, not where it goes.
+function launchBall(){
+  const b = game.ball;
+  if (!b) return;
+  const P = paddleGeom();
+  b.x = P.x + P.w / 2;
+  b.y = P.y + P.h - 32 - b.r - 6;
+  const a = (-30 + Math.random() * 60) * DEG;
+  b.vx = Math.sin(a) * BALL_SPEED;
+  b.vy = -Math.cos(a) * BALL_SPEED;
+  game.phase = 'playing';
+}
 
 function keepSpeed(b){
   const n = Math.hypot(b.vx, b.vy) || 1;
@@ -1449,40 +1504,31 @@ function keepSpeed(b){
   }
 }
 
-function serveBall(){
-  const pins = state.pins;
-  if (!pins) return;
-  const P = paddleGeom();
-  const r = Math.max(5, pins.view.pitch * 0.8);
-  // Up and to a side, at roughly 50-70 degrees, so the first bounce lands in the board.
-  const a = (50 + Math.random() * 20) * Math.PI / 180;
-  game.ball = { x: P.x + P.w / 2, y: P.y - 36, r,
-    vx: Math.cos(a) * BALL_SPEED * (Math.random() < 0.5 ? -1 : 1),
-    vy: -Math.sin(a) * BALL_SPEED };
-}
+function serveBall(){ parkBall(); }
 
 function stepBall(now, dt, cues){
   const b = game.ball, pins = state.pins;
-  if (!b || !pins) return;
+  if (!b || !pins || game.phase !== 'playing') return;
   const P = paddleGeom();
   game.paddle.w = P.w; game.paddle.y = P.y; game.paddle.h = P.h;
+  const F = game.frame || boardFrame();
   const SUB = 3, h = dt / SUB;
   for (let s = 0; s < SUB; s++){
     b.x += b.vx * h;
     b.y += b.vy * h;
-    const L = 12;
-    if (b.x < L + b.r){ b.x = L + b.r; b.vx = Math.abs(b.vx); keepSpeed(b); }
-    if (b.x > vw - L - b.r){ b.x = vw - L - b.r; b.vx = -Math.abs(b.vx); keepSpeed(b); }
-    if (b.y < L + b.r){ b.y = L + b.r; b.vy = Math.abs(b.vy); keepSpeed(b); }
+    // The frame: the pattern's left, right and top edges, not the window's.
+    if (b.x < F.left + b.r){ b.x = F.left + b.r; b.vx = Math.abs(b.vx); jitter(b); }
+    if (b.x > F.right - b.r){ b.x = F.right - b.r; b.vx = -Math.abs(b.vx); jitter(b); }
+    if (b.y < F.top + b.r){ b.y = F.top + b.r; b.vy = Math.abs(b.vy); jitter(b); }
     // The paddle, where the composer's footprint used to be.
     if (b.vy > 0 && b.y + b.r > P.y && b.y - b.r < P.y + P.h &&
         b.x + b.r > P.x && b.x - b.r < P.x + P.w){
       b.y = P.y - b.r;
       const off = Math.max(-1, Math.min(1, (b.x - (P.x + P.w / 2)) / (P.w / 2)));
-      const a = (30 + Math.abs(off) * 40) * Math.PI / 180;   // 30-70 degrees off the paddle
-      b.vx = Math.sin(a) * BALL_SPEED * (off === 0 ? Math.sign(b.vx) || 1 : Math.sign(off));
+      const a = off * 62 * DEG;                 // up to 62 degrees off vertical at the rim
+      b.vx = Math.sin(a) * BALL_SPEED;
       b.vy = -Math.cos(a) * BALL_SPEED;
-      keepSpeed(b);
+      jitter(b);
       cues.push({ kind:'paddle', x:b.x, width:vw });
     }
     const hit = pins.collide(b.x, b.y, b.r, 12, b.vx, b.vy, now);
@@ -1492,8 +1538,8 @@ function stepBall(now, dt, cues){
       const dot = b.vx * nx + b.vy * ny;
       b.vx = b.vx - 2 * dot * nx;
       b.vy = b.vy - 2 * dot * ny;
-      if (b.vy > -BALL_SPEED * 0.3) b.vy = -BALL_SPEED * 0.55;
-      keepSpeed(b);
+      if (b.vy > -BALL_SPEED * 0.28) b.vy = -BALL_SPEED * 0.5;
+      jitter(b);
       game.combo = Math.min(14, game.combo + 1);
       game.score += hit.count;
       cues.push({ kind:'brick', x:b.x, width:vw, combo:game.combo });
@@ -1508,6 +1554,15 @@ function stepBall(now, dt, cues){
   if (pins.left() === 0) endGame();
 }
 
+// The "开始" pill: the paddle itself turns into a button while the ball waits on it.
+function startPill(){
+  const P = paddleGeom();
+  const w = Math.max(104, Math.min(150, P.w * 0.55));
+  const h = 32;
+  const x = Math.max(8, Math.min(vw - 8 - w, P.x + P.w / 2 - w / 2));
+  return { x, y: P.y + P.h - h, w, h };
+}
+
 function drawGameOverlay(){
   if (!uiCtx || !ui.width) return;
   uiCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1516,6 +1571,34 @@ function drawGameOverlay(){
   uiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const dark = document.documentElement.dataset.theme === 'dark';
   const P = paddleGeom();
+  const ready = game.phase === 'ready';
+  // The frame the ball plays inside: the pattern's own left/right/top edges.
+  const F = game.frame || boardFrame();
+  uiCtx.beginPath();
+  uiCtx.moveTo(F.left, playBottom());
+  uiCtx.lineTo(F.left, F.top);
+  uiCtx.lineTo(F.right, F.top);
+  uiCtx.lineTo(F.right, playBottom());
+  uiCtx.strokeStyle = dark ? 'rgba(236,228,214,.10)' : 'rgba(60,54,44,.10)';
+  uiCtx.lineWidth = 1;
+  uiCtx.stroke();
+
+  if (ready){
+    const R = startPill();
+    uiCtx.beginPath();
+    if (uiCtx.roundRect) uiCtx.roundRect(R.x, R.y, R.w, R.h, 16);
+    else uiCtx.rect(R.x, R.y, R.w, R.h);
+    const brand = THEME.brand;
+    uiCtx.fillStyle = 'rgb(' + brand[0] + ',' + brand[1] + ',' + brand[2] + ')';
+    uiCtx.fill();
+    uiCtx.fillStyle = dark ? '#1a1108' : '#fff8f1';
+    uiCtx.font = '600 14px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif';
+    uiCtx.textAlign = 'center';
+    uiCtx.textBaseline = 'middle';
+    uiCtx.fillText('开始', R.x + R.w / 2, R.y + R.h / 2 + 0.5);
+    uiCtx.textAlign = 'left';
+    uiCtx.textBaseline = 'alphabetic';
+  } else {
   uiCtx.beginPath();
   if (uiCtx.roundRect) uiCtx.roundRect(P.x, P.y, P.w, P.h, P.h / 2);
   else uiCtx.rect(P.x, P.y, P.w, P.h);
@@ -1526,6 +1609,7 @@ function drawGameOverlay(){
   uiCtx.stroke();
   uiCtx.fillStyle = 'rgba(226,106,52,.9)';
   uiCtx.fillRect(P.x + P.w / 2 - 11, P.y + P.h - 4, 22, 2);
+  }
   const b = game.ball;
   if (b){
     const c = THEME.brand;
@@ -1763,7 +1847,18 @@ function pt(e){
 stage.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (!state.pins) return;
-  if (game.on) return;
+  if (game.on){
+    // The ball waits on the paddle: only the "开始" pill sends it off.
+    if (game.phase === 'ready'){
+      const R = startPill(), [x, y] = pt(e);
+      if (x >= R.x - 12 && x <= R.x + R.w + 12 && y >= R.y - 12 && y <= R.y + R.h + 12){
+        launchBall();
+        Sound.ready();
+      }
+      state.dirty = true;
+    }
+    return;
+  }
   if (!state.interacted){ state.interacted = true; hint.classList.add('gone'); }
   if (e.pointerType !== 'mouse' || e.button === 0){
     try { if (stage.setPointerCapture && e.pointerId != null) stage.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1782,7 +1877,12 @@ stage.addEventListener('pointermove', e => {
   const [x, y] = pt(e);
   if (game.on){
     const w = paddleGeom().w;
-    game.paddle.x = Math.max(8, Math.min(vw - 8 - w, x - w / 2));
+    game.paddle.x = x - w / 2;
+    if (game.phase === 'ready' && game.ball){
+      const P = paddleGeom();
+      game.ball.x = P.x + P.w / 2;
+      game.ball.y = P.y - game.ball.r - 1;
+    }
     state.dirty = true;
     return;
   }
