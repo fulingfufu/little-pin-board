@@ -2467,7 +2467,6 @@ audioOnEl.addEventListener('change', () => {
   MUSIC.enabled = audioOnEl.checked;
   if (!MUSIC.enabled) stopMusicQueue();
 });
-
 async function loadMusicFile(file){
   Sound.unlock();
   const ctx = Sound.ctx;
