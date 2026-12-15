@@ -110,6 +110,18 @@
   .row{display:flex;align-items:center;gap:8px;margin:8px 0}
   .row label{flex:0 0 60px;color:var(--dim);font-size:12px}
   .row input[type=range]{flex:1;min-width:0;accent-color:var(--brand);height:18px}
+  .row select{
+    flex:1;min-width:0;appearance:none;-webkit-appearance:none;
+    background-color:var(--btn-bg);
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238c8172' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 10px center;
+    border:1px solid var(--panel-line);color:var(--ink);
+    padding:7px 28px 7px 10px;border-radius:9px;font-size:12px;font-family:inherit;line-height:1.2;
+    cursor:pointer;transition:background-color .15s,border-color .15s
+  }
+  .row select:hover{background-color:var(--btn-hover);border-color:var(--btn-hover-border)}
+  .row select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2px rgba(226,106,52,.18)}
+  .row select option{background:var(--panel-bg);color:var(--ink)}
   .row.disabled{opacity:.4;pointer-events:none}
   .val{flex:0 0 42px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-size:12px}
   .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
@@ -168,6 +180,30 @@
     <input id="cols" type="range" min="14" max="140" step="1" value="58">
     <span class="val" id="colsVal">58</span>
   </div>
+  <div class="row disabled" id="imgScaleRow">
+    <label for="imgScale">缩放</label>
+    <input id="imgScale" type="range" min="40" max="200" step="1" value="100">
+    <span class="val" id="imgScaleVal">100%</span>
+  </div>
+  <div class="row disabled" id="imgRotRow">
+    <label for="imgRot">旋转</label>
+    <input id="imgRot" type="range" min="-180" max="180" step="1" value="0">
+    <span class="val" id="imgRotVal">0°</span>
+  </div>
+  <div class="row disabled" id="imgQuickRow">
+    <label title="每次转 90°，和角度滑杆叠加">转 90°</label>
+    <button id="rotL" type="button">↺ 左转</button>
+    <button id="rotR" type="button">右转 ↻</button>
+  </div>
+  <div class="row disabled" id="imgFlipRow">
+    <label></label>
+    <label class="chk"><input id="flipH" type="checkbox">水平翻转</label>
+    <label class="chk"><input id="flipV" type="checkbox">垂直翻转</label>
+  </div>
+  <div class="row disabled" id="invertRow">
+    <label></label>
+    <label class="chk"><input id="invert" type="checkbox">颜色反相</label>
+  </div>
 
   <div class="sep"></div>
 
@@ -199,7 +235,16 @@
   <div class="sep"></div>
   <div class="row">
     <label>音效</label>
-    <label class="chk"><input id="sound" type="checkbox" checked>原版合成音</label>
+    <label class="chk"><input id="sound" type="checkbox" checked>开启音效</label>
+  </div>
+  <div class="row">
+    <label for="sfxPack">音效库</label>
+    <select id="sfxPack"></select>
+  </div>
+  <div class="row">
+    <label for="vol">音量</label>
+    <input id="vol" type="range" min="0" max="200" step="1" value="100">
+    <span class="val" id="volVal">100%</span>
   </div>
   <div class="row">
     <label>主题</label>
@@ -728,7 +773,8 @@ function Pins(pattern, entrance, now, still){
     const half = self.view.size / 2;
     const reach = radius + blast + half;
     const struck = [];
-    let nx = 0, ny = 0, count = 0;
+    let count = 0;
+    let bestD = Infinity, bx = 0, by = 0;
     for (let i = 0; i < self.pins.length; i++){
       const p = self.pins[i];
       if (p.phase !== Home) continue;
@@ -739,10 +785,14 @@ function Pins(pattern, entrance, now, still){
       if (Math.hypot(gx, gy) > radius + blast) continue;
       struck.push(i);
       if (Math.hypot(gx, gy) > radius) continue;
-      nx += dx; ny += dy; count++;
+      count++;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD){ bestD = d2; bx = dx; by = dy; }
     }
     if (!count) return null;
-    nx /= count; ny /= count;
+    // The bounce comes off the one pin actually struck, not an average of the crowd: on a
+    // dense board the offsets cancel out and the ball would drill straight through.
+    const nx = bx, ny = by;
     for (const i of struck){
       const p = self.pins[i];
       const dx = x - p.hx, dy = y - p.hy;
@@ -987,9 +1037,23 @@ function note(step){
 }
 function panOf(x, width){ return width !== 0 ? (x / width) * 1.6 - 0.8 : 0; }
 
+const SFX_PACKS = [
+  { id:'original', name:'原版合成音' },
+  // norm: 离线渲染标定的响度补偿，让各音色在相同音量百分比下听感一致
+  { id:'wood', name:'木鱼', norm:0.44 },
+  { id:'drop', name:'水滴', norm:0.35 },
+  { id:'bubble', name:'气泡', norm:0.42 },
+  { id:'chip', name:'电子', norm:0.70 },
+  { id:'music', name:'八音盒', norm:0.24 },
+  { id:'bell', name:'风铃', norm:0.26 },
+  { id:'shaker', name:'沙锤', norm:4.8 }
+];
+
 const Sound = {
   enabled: true,
-  ctx: null, bus: null, noise: null,
+  ctx: null, bus: null, noise: null, master: null,
+  volume: 1,
+  pack: 0,
   recent: [],
   // sound/mod.rs `ask`: a sound's random numbers, drawn now; bursts capped.
   ask(cue, now){
@@ -1007,21 +1071,26 @@ const Sound = {
     return { cue, random };
   },
   setEnabled(on){ this.enabled = on; },
-  // web.rs `audio`: the graph is made on the first sound after a person's input.
-  ready(){
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-      return this.ctx.state === 'running';
-    }
+  setPack(i){ this.pack = Math.max(0, Math.min(SFX_PACKS.length - 1, i | 0)); },
+  setVolume(v){
+    this.volume = Math.max(0, Math.min(2, v));
+    if (this.master) this.master.gain.value = 1.35 * this.volume;
+  },
+  // Build the graph once, ahead of the first click: creating the convolver + noise inside the
+  // pointerdown handler was what made the very first knock sound late.
+  prepare(){
+    if (this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    const ctx = new AC();
+    if (!AC) return;
+    let ctx;
+    try { ctx = new AC(); } catch (_) { return; }
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -18;
     limiter.ratio.value = 4;
     limiter.connect(ctx.destination);
     const master = ctx.createGain();
-    master.gain.value = 1.35;   // 0.9 × 1.5: the sounds were a little quiet
+    master.gain.value = 1.35 * this.volume;   // 0.9 × 1.5: the sounds were a little quiet
+    this.master = master;
     master.connect(limiter);
     const bus = ctx.createGain();
     bus.connect(master);
@@ -1043,8 +1112,17 @@ const Sound = {
     for (let i = 0; i < rate; i++) nd[i] = Math.random() * 2 - 1;
     noise.copyToChannel(nd, 0);
     this.ctx = ctx; this.bus = bus; this.noise = noise;
-    if (ctx.state === 'suspended') ctx.resume();
-    return ctx.state === 'running';
+  },
+  // A person's input lets the browser start the (already built) graph.
+  unlock(){
+    this.prepare();
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  ready(){
+    this.prepare();
+    if (!this.ctx) return false;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    return true;
   },
   play(sound){
     if (!sound) return;
@@ -1053,6 +1131,7 @@ const Sound = {
     const now = this.ctx.currentTime;
     const rnd = sound.random;
     try {
+      if (this.pack !== 0){ this.playPack(cue, now, rnd); return; }
       switch (cue.kind){
         case 'sweep': this.sweep(cue.duration, cue.reverse, rnd); break;
         case 'knock':
@@ -1077,6 +1156,50 @@ const Sound = {
           break;
       }
     } catch (e) { /* a closed context: nothing to do */ }
+  },
+  // 音效库里的其它音色：全是 Web Audio 现场合成，没有一个素材文件。
+  playPack(cue, now, rnd){
+    const pack = SFX_PACKS[this.pack] || SFX_PACKS[0];
+    if (cue.kind === 'sweep'){ this.sweep(cue.duration, cue.reverse, rnd); return; }
+    const pan = panOf(cue.x || 0, cue.width || vw);
+    const cfg = {
+      wood:   { type:'triangle', f:0.75, decay:0.075, gain:0.2,  slide:0 },
+      drop:   { type:'sine',     f:1.5,  decay:0.12,  gain:0.16, slide:0.55 },
+      bubble: { type:'sine',     f:1.3,  decay:0.11,  gain:0.14, slide:1.7 },
+      chip:   { type:'square',   f:1.0,  decay:0.055, gain:0.1,  slide:0 },
+      music:  { type:'sine',     f:1.2,  decay:0.22,  gain:0.16, slide:0, oct:2 },
+      bell:   { type:'sine',     f:2.2,  decay:0.32,  gain:0.12, slide:0, oct:2 },
+      shaker: { type:'noise',    f:2.2,  decay:0.04,  gain:0.12, slide:0 }
+    }[pack.id];
+    let f = 760, dur = cfg.decay, g = cfg.gain * (pack.norm || 1);
+    if (cue.kind === 'knock') f = 760;
+    else if (cue.kind === 'brick'){ f = note(Math.min(14, cue.combo)) * 2.2; g *= 0.75; }
+    else if (cue.kind === 'paddle'){ f = 380; dur *= 1.5; }
+    else if (cue.kind === 'bounce'){ f = 1900 + rnd.next() * 1000; g *= 0.4; dur *= 0.5; }
+    else if (cue.kind === 'slot'){ f = note(Math.floor((cue.column / cue.columns) * 10)) * 2.2; g *= 0.65; }
+    if (cfg.type === 'noise'){
+      this.pebble(now, { freq:f * cfg.f, q:2.5, gain:g, decay:dur, pan, thud:null }, rnd);
+      return;
+    }
+    const freq = f * cfg.f;
+    this.tone(now, freq, dur, cfg.type, g, pan, cfg.slide ? freq * cfg.slide : 0);
+    if (cfg.oct) this.tone(now, freq * cfg.oct, dur * 0.7, cfg.type, g * 0.35, pan, 0);
+  },
+  tone(at, freq, dur, type, gain, pan, slideTo){
+    const c = this.ctx;
+    const osc = c.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, at);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), at + dur);
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, at);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    const p = c.createStereoPanner();
+    p.pan.value = Math.max(-0.9, Math.min(0.9, pan));
+    this.chain([osc, env, p, this.bus]);
+    osc.start(at);
+    osc.stop(at + dur + 0.04);
   },
   chain(nodes){ for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]); },
   pebble(at, p, rnd){
@@ -1166,6 +1289,11 @@ const state = {
   cols: WORD_COLS,
   pinGap: 8,
   dropOut: false,
+  imgScale: 1,
+  imgRot: 0,
+  flipH: false,
+  flipV: false,
+  invert: false,
   pins: null,
   t0: performance.now(),
   lastMs: performance.now(),
@@ -1201,7 +1329,10 @@ function resize(){
 // The line the paddle (and the ball's floor) sits on; the board is laid out above it.
 function playBottom(){ return vh - Math.max(60, Math.min(96, vh * 0.13)); }
 function paddleGeom(){
-  const w = Math.max(84, Math.min(250, (vw - panelReserved) * 0.26));
+  const avail = vw - panelReserved;
+  const base = Math.max(84, Math.min(250, avail * 0.26));
+  // Never shorter than 1/6 of the play area, never longer than 1/3.
+  const w = Math.max(avail / 6, Math.min(avail / 3, base * fxMul('paddleMul', 'paddleUntil')));
   const h = 14;
   const y = playBottom() - h;
   let x = game.paddle.x == null ? (vw - panelReserved - w) / 2 : game.paddle.x;
@@ -1435,18 +1566,41 @@ const game = { on:false, ball:null, paddle:{ x:null, w:0, h:0, y:0 }, score:0, c
 window.__game = game;
 game.phase = 'idle';   // idle → ready (ball parked on the paddle) → playing
 game.frame = null;
+game.balls = [];       // one ball normally, more with the multi-ball pickups
+game.powerups = [];    // falling pickups
+game.toasts = [];      // short text notifications ("多球 ×3!")
+game.aim = null;       // dragging in the parked state: { px, py }
+game.fx = { speedMul:1, speedUntil:0, blastMul:1, blastUntil:0, paddleMul:1, paddleUntil:0,
+  ballMul:1, ballUntil:0, reverseUntil:0 };
+game.baseR = 5;        // unscaled ball radius for this serve
+game._ballMul = 1;
+
+// Timed effects: every field is 1 when its `until` has passed.
+function fxMul(field, until){
+  const fx = game.fx;
+  return nowSec() <= fx[until] ? fx[field] : 1;
+}
+function ballSpeed(){ return BALL_SPEED * fxMul('speedMul', 'speedUntil'); }
+function resetFx(){
+  game.fx = { speedMul:1, speedUntil:0, blastMul:1, blastUntil:0, paddleMul:1, paddleUntil:0,
+    ballMul:1, ballUntil:0, reverseUntil:0 };
+  game._ballMul = 1;
+}
 
 function startGame(){
   const pins = state.pins;
   if (!pins) return;
   if (game.on){ endGame(); return; }
   const now = nowSec();
+  resetFx();
+  game.balls = []; game.powerups = []; game.toasts = []; game.aim = null;
   game.on = true; game.over = false; game.score = 0; game.combo = 0; game.lives = BALL_LIVES;
   const P = paddleGeom();
   game.paddle = { x: P.x, w: P.w, y: P.y, h: P.h };
   pins.setGame(now, true);
   game.frame = boardFrame();      // the board's own box, not the window's
   parkBall();                     // the ball waits on the paddle until the player says go
+  hint.classList.add('gone');
   if (ballBtn) ballBtn.textContent = '结束弹球';
   state.dirty = true;
 }
@@ -1454,6 +1608,8 @@ function startGame(){
 function endGame(){
   if (!game.on) return;
   game.on = false; game.over = true; game.ball = null;
+  game.balls = []; game.powerups = []; game.toasts = []; game.aim = null;
+  resetFx();
   if (ballBtn) ballBtn.textContent = '弹球';
   const pins = state.pins;
   if (pins) pins.setGame(nowSec(), false);
@@ -1465,8 +1621,9 @@ function endGame(){
 // rally never dies down and a fresh serve never feels weak.
 const BALL_SPEED = 520;
 const BALL_LIVES = 3;
-// A few degrees of slop on every bounce, so the same shot never repeats and rallies stay alive.
-const BALL_JITTER = 0.10;
+// A whisper of slop on every bounce: enough that no rally repeats exactly, small enough that
+// "aim left, it goes left" still holds.
+const BALL_JITTER = 0.035;
 const DEG = Math.PI / 180;
 
 // The play frame: the block pattern's own bounding box, so the ball can never wander off into
@@ -1488,8 +1645,9 @@ function boardFrame(){
 // Rotate the ball's heading by a little, then put the speed back: direction changes, energy doesn't.
 function jitter(b){
   const a = Math.atan2(b.vy, b.vx) + (Math.random() - 0.5) * 2 * BALL_JITTER;
-  b.vx = Math.cos(a) * BALL_SPEED;
-  b.vy = Math.sin(a) * BALL_SPEED;
+  const sp = ballSpeed();
+  b.vx = Math.cos(a) * sp;
+  b.vy = Math.sin(a) * sp;
   keepSpeed(b);
 }
 
@@ -1497,84 +1655,276 @@ function parkBall(){
   const pins = state.pins;
   if (!pins) return;
   const P = paddleGeom();
-  const r = Math.max(5, pins.view.pitch * 0.8);
+  const r = Math.max(3, pins.view.pitch * 0.8);
   const pillH = 32;
-  game.ball = { x: P.x + P.w / 2, y: P.y + P.h - pillH - r - 6, r, vx: 0, vy: 0 };
+  game.baseR = r;
+  const sizeMul = fxMul('ballMul', 'ballUntil');
+  game._ballMul = sizeMul;
+  game.ball = { x: P.x + P.w / 2, y: P.y + P.h - pillH - r * sizeMul - 6, r: r * sizeMul, vx: 0, vy: 0, trail: [] };
+  game.balls = [game.ball];
   game.phase = 'ready';
 }
 
 // Straight up, give or take 30 degrees — the player still chooses where to be, not where it goes.
-function launchBall(){
+function launchBall(dirX, dirY){
   const b = game.ball;
   if (!b) return;
   const P = paddleGeom();
   b.x = P.x + P.w / 2;
   b.y = P.y + P.h - 32 - b.r - 6;
-  const a = (-30 + Math.random() * 60) * DEG;
-  b.vx = Math.sin(a) * BALL_SPEED;
-  b.vy = -Math.cos(a) * BALL_SPEED;
+  let a;
+  if (typeof dirX === 'number' && typeof dirY === 'number' && dirY < -1){
+    // Aimed: the drag point is above the ball. Clamp so it always goes up.
+    a = Math.max(-80 * DEG, Math.min(80 * DEG, Math.atan2(dirX, -dirY)));
+  } else {
+    a = (-30 + Math.random() * 60) * DEG;   // untouched / on the paddle: old random serve
+  }
+  const sp = ballSpeed();
+  b.vx = Math.sin(a) * sp;
+  b.vy = -Math.cos(a) * sp;
+  if (b.trail) b.trail.length = 0;
+  game.balls = [b];
   game.phase = 'playing';
+  game.aim = null;
 }
 
 function keepSpeed(b){
+  const sp = ballSpeed();
   const n = Math.hypot(b.vx, b.vy) || 1;
-  b.vx = b.vx / n * BALL_SPEED;
-  b.vy = b.vy / n * BALL_SPEED;
+  b.vx = b.vx / n * sp;
+  b.vy = b.vy / n * sp;
   // Never let it end up rolling flat: a shallow ball would never come back down.
-  const minY = BALL_SPEED * 0.34;
+  const minY = sp * 0.34;
   if (Math.abs(b.vy) < minY){
     b.vy = (b.vy < 0 ? -1 : 1) * minY;
-    const rest = Math.sqrt(Math.max(BALL_SPEED * BALL_SPEED - b.vy * b.vy, 1));
+    const rest = Math.sqrt(Math.max(sp * sp - b.vy * b.vy, 1));
     b.vx = (b.vx < 0 ? -1 : 1) * rest;
   }
 }
 
 function serveBall(){ parkBall(); }
 
+// ── 道具：掉落的胶囊，用挡板接住；有好的也有坏的，每一类还分几档强弱
+const PICKUP_TIERS = {
+  blast:    [1.5, 2, 2.5],
+  'paddle+':[1.12, 1.22, 1.32],
+  'paddle-':[0.88, 0.78, 0.66],
+  slow:     [0.85, 0.72, 0.58],
+  fast:     [1.35, 1.7, 2.1, 2.6],
+  bigball:  [1.3, 1.55, 1.8],
+  smallball:[0.8, 0.65, 0.5]
+};
+const PICKUP_META = {
+  blast:     { label:'范', color:'#2f7fd1', good:true },
+  'paddle+': { label:'长', color:'#2f7fd1', good:true },
+  'paddle-': { label:'短', color:'#c0392b', good:false },
+  slow:      { label:'慢', color:'#2f7fd1', good:true },
+  fast:      { label:'快', color:'#c0392b', good:false },
+  bigball:   { label:'大', color:'#2f7fd1', good:true },
+  smallball: { label:'小', color:'#c0392b', good:false }
+};
+const PICKUPS = [
+  { id:'multi',  label:'×3', color:'#2f9e5b', good:true },
+  { id:'multi5', label:'×5', color:'#27ae60', good:true }
+];
+for (const id of Object.keys(PICKUP_TIERS))
+  for (const mul of PICKUP_TIERS[id])
+    PICKUPS.push({ id, mul, ...PICKUP_META[id] });
+PICKUPS.push({ id:'life', label:'命', color:'#e67e22', good:true });
+PICKUPS.push({ id:'reverse', label:'反', color:'#8e44ad', good:false });
+
+function fmtMul(m){ return String(Math.round(m * 100) / 100); }
+
+function toast(text){
+  game.toasts.push({ text, until: nowSec() + 1.6 });
+  if (game.toasts.length > 3) game.toasts.shift();
+}
+
+function addBalls(n){
+  const base = game.balls[0];
+  if (!base) return;
+  const room = 8 - game.balls.length;
+  const count = Math.max(0, Math.min(n, room));
+  if (!count) return;
+  const sp = Math.hypot(base.vx, base.vy) || ballSpeed();
+  const dir = Math.atan2(base.vy, base.vx);
+  for (let i = 0; i < count; i++){
+    const a = dir + (i + 1) * 0.42 * (i % 2 === 0 ? 1 : -1);
+    game.balls.push({ x: base.x, y: base.y, r: base.r,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, trail: [] });
+  }
+  toast('多球 ×' + game.balls.length);
+}
+
+function setPaddleMul(mul, until){
+  const before = paddleGeom();
+  const center = before.x + before.w / 2;
+  game.fx.paddleMul = mul; game.fx.paddleUntil = until;
+  const after = paddleGeom();
+  game.paddle.x = center - after.w / 2;
+  game.paddle.x = paddleGeom().x;
+}
+
+function applyPickup(kind, now){
+  const m = kind.mul || 1;
+  const fx = game.fx;
+  if (kind.id === 'multi'){ addBalls(2); return; }
+  if (kind.id === 'multi5'){ addBalls(4); return; }
+  if (kind.id === 'blast'){
+    // 破坏范围是永久成长（不设时限），越打越顺手
+    fx.blastMul = Math.min(4, fx.blastMul * m);
+    toast('破坏范围 ×' + fmtMul(fx.blastMul));
+    return;
+  }
+  if (kind.id === 'paddle+' || kind.id === 'paddle-'){
+    const cur = now <= fx.paddleUntil ? fx.paddleMul : 1;
+    const next = Math.max(0.35, Math.min(1.7, cur * m));
+    setPaddleMul(next, now + 10);
+    toast('挡板宽 ' + Math.round(next * 100) + '%');
+    return;
+  }
+  if (kind.id === 'slow' || kind.id === 'fast'){
+    const cur = now <= fx.speedUntil ? fx.speedMul : 1;
+    fx.speedMul = Math.max(0.3, Math.min(4, cur * m));
+    fx.speedUntil = now + 10;
+    toast('球速 ×' + fmtMul(fx.speedMul));
+    return;
+  }
+  if (kind.id === 'bigball' || kind.id === 'smallball'){
+    const cur = now <= fx.ballUntil ? fx.ballMul : 1;
+    fx.ballMul = Math.max(0.3, Math.min(3, cur * m));
+    fx.ballUntil = now + 10;
+    syncBallSize();
+    toast('球体 ×' + fmtMul(fx.ballMul));
+    return;
+  }
+  if (kind.id === 'life'){
+    game.lives = Math.min(5, game.lives + 1);
+    toast('生命 +1');
+    return;
+  }
+  if (kind.id === 'reverse'){
+    fx.reverseUntil = now + 8;
+    toast('挡板反向 8 秒');
+  }
+}
+
+function syncBallSize(){
+  const mul = fxMul('ballMul', 'ballUntil');
+  game._ballMul = mul;
+  if (!game.balls) return;
+  for (const b of game.balls) b.r = game.baseR * mul;
+}
+
+function spawnPickup(x, y, now){
+  if (game.powerups.length >= 3) return;
+  if (now < (game.nextDrop || 0)) return;
+  if (Math.random() > 0.1664) return;  // 0.128 × 1.3：在上次降两成基础上升高三成
+  game.nextDrop = now + 0.35;
+  let k;
+  if (Math.random() < 0.45){
+    // 破坏范围（永久成长）更常见，越到后期越顺手
+    const blasts = PICKUPS.filter(p => p.id === 'blast');
+    k = blasts[Math.floor(Math.random() * blasts.length)];
+  } else {
+    k = PICKUPS[Math.floor(Math.random() * PICKUPS.length)];
+  }
+  const r = Math.max(9, Math.min(15, state.pins.view.pitch * 1.5));
+  game.powerups.push({ x, y, r, vy: 150, kind: k, t: 0 });
+}
+
+function stepPickups(now, dt, P, cues){
+  for (let i = game.powerups.length - 1; i >= 0; i--){
+    const u = game.powerups[i];
+    u.y += u.vy * dt;
+    u.t += dt;
+    if (u.y + u.r > P.y && u.y - u.r < P.y + P.h &&
+        u.x + u.r > P.x && u.x - u.r < P.x + P.w){
+      applyPickup(u.kind, now);
+      game.powerups.splice(i, 1);
+      cues.push({ kind:'knock', x:u.x, width:vw });
+      continue;
+    }
+    if (u.y - u.r > vh + 20) game.powerups.splice(i, 1);
+  }
+  if (game.toasts.length){
+    const nowT = nowSec();
+    game.toasts = game.toasts.filter(t => t.until > nowT);
+  }
+}
+
 function stepBall(now, dt, cues){
-  const b = game.ball, pins = state.pins;
-  if (!b || !pins || game.phase !== 'playing') return;
+  const pins = state.pins;
+  if (!pins || game.phase !== 'playing') return;
+  const bm = fxMul('ballMul', 'ballUntil');
+  if (bm !== game._ballMul){
+    game._ballMul = bm;
+    for (const b of game.balls) b.r = game.baseR * bm;
+  }
   const P = paddleGeom();
   game.paddle.w = P.w; game.paddle.y = P.y; game.paddle.h = P.h;
   const F = game.frame || boardFrame();
   const SUB = 3, h = dt / SUB;
-  for (let s = 0; s < SUB; s++){
-    b.x += b.vx * h;
-    b.y += b.vy * h;
-    // The frame: the pattern's left, right and top edges, not the window's.
-    if (b.x < F.left + b.r){ b.x = F.left + b.r; b.vx = Math.abs(b.vx); jitter(b); }
-    if (b.x > F.right - b.r){ b.x = F.right - b.r; b.vx = -Math.abs(b.vx); jitter(b); }
-    if (b.y < F.top + b.r){ b.y = F.top + b.r; b.vy = Math.abs(b.vy); jitter(b); }
-    // The paddle, where the composer's footprint used to be.
-    if (b.vy > 0 && b.y + b.r > P.y && b.y - b.r < P.y + P.h &&
-        b.x + b.r > P.x && b.x - b.r < P.x + P.w){
-      b.y = P.y - b.r;
-      const off = Math.max(-1, Math.min(1, (b.x - (P.x + P.w / 2)) / (P.w / 2)));
-      const a = off * 62 * DEG;                 // up to 62 degrees off vertical at the rim
-      b.vx = Math.sin(a) * BALL_SPEED;
-      b.vy = -Math.cos(a) * BALL_SPEED;
-      jitter(b);
-      cues.push({ kind:'paddle', x:b.x, width:vw });
+  const blast = Math.max(2, pins.view.pitch * 0.7) * game.fx.blastMul;
+  for (let bi = game.balls.length - 1; bi >= 0; bi--){
+    const b = game.balls[bi];
+    if (!b.trail) b.trail = [];
+    b.trail.push(b.x, b.y);
+    if (b.trail.length > 24) b.trail.splice(0, 2);
+    // The speed effect applies to every live ball the moment it changes.
+    const cur = Math.hypot(b.vx, b.vy);
+    const target = ballSpeed();
+    if (cur > 1e-6 && Math.abs(cur - target) > 0.5){
+      b.vx = b.vx / cur * target; b.vy = b.vy / cur * target;
+      keepSpeed(b);
     }
-    const hit = pins.collide(b.x, b.y, b.r, 12, b.vx, b.vy, now);
-    if (hit){
-      const n = Math.hypot(hit.nx, hit.ny) || 1;
-      const nx = -hit.nx / n, ny = -hit.ny / n;
-      const dot = b.vx * nx + b.vy * ny;
-      b.vx = b.vx - 2 * dot * nx;
-      b.vy = b.vy - 2 * dot * ny;
-      if (b.vy > -BALL_SPEED * 0.28) b.vy = -BALL_SPEED * 0.5;
-      jitter(b);
-      game.combo = Math.min(14, game.combo + 1);
-      game.score += hit.count;
-      cues.push({ kind:'brick', x:b.x, width:vw, combo:game.combo });
+    let alive = true;
+    for (let s = 0; s < SUB && alive; s++){
+      b.x += b.vx * h;
+      b.y += b.vy * h;
+      // The frame: the pattern's left, right and top edges, not the window's.
+      if (b.x < F.left + b.r){ b.x = F.left + b.r; b.vx = Math.abs(b.vx); jitter(b); }
+      if (b.x > F.right - b.r){ b.x = F.right - b.r; b.vx = -Math.abs(b.vx); jitter(b); }
+      if (b.y < F.top + b.r){ b.y = F.top + b.r; b.vy = Math.abs(b.vy); jitter(b); }
+      // The paddle, where the composer's footprint used to be.
+      if (b.vy > 0 && b.y + b.r > P.y && b.y - b.r < P.y + P.h &&
+          b.x + b.r > P.x && b.x - b.r < P.x + P.w){
+        b.y = P.y - b.r;
+        const off = Math.max(-1, Math.min(1, (b.x - (P.x + P.w / 2)) / (P.w / 2)));
+        const a = off * 62 * DEG;                 // up to 62 degrees off vertical at the rim
+        const sp = ballSpeed();
+        b.vx = Math.sin(a) * sp;
+        b.vy = -Math.cos(a) * sp;
+        jitter(b);
+        cues.push({ kind:'paddle', x:b.x, width:vw });
+      }
+      const hit = pins.collide(b.x, b.y, b.r, blast, b.vx, b.vy, now);
+      if (hit){
+        const n = Math.hypot(hit.nx, hit.ny) || 1;
+        const nx = -hit.nx / n, ny = -hit.ny / n;
+        const dot = b.vx * nx + b.vy * ny;
+        b.vx = b.vx - 2 * dot * nx;
+        b.vy = b.vy - 2 * dot * ny;
+        jitter(b);
+        game.combo = Math.min(14, game.combo + 1);
+        game.score += hit.count;
+        cues.push({ kind:'brick', x:b.x, width:vw, combo:game.combo });
+        spawnPickup(b.x, b.y, now);
+      }
+      if (b.y - b.r > vh + 30){
+        game.balls.splice(bi, 1);
+        alive = false;
+      }
     }
-    if (b.y - b.r > vh + 30){
-      game.lives -= 1;
-      game.combo = 0;
-      if (game.lives > 0) serveBall(); else endGame();
-      return;
-    }
+  }
+  stepPickups(now, dt, P, cues);
+  if (game.balls.length === 0){
+    game.lives -= 1;
+    game.combo = 0;
+    game.powerups = [];
+    resetFx();
+    if (game.lives > 0) serveBall(); else endGame();
+    return;
   }
   if (pins.left() === 0) endGame();
 }
@@ -1635,8 +1985,42 @@ function drawGameOverlay(){
   uiCtx.fillStyle = 'rgba(226,106,52,.9)';
   uiCtx.fillRect(P.x + P.w / 2 - 11, P.y + P.h - 4, 22, 2);
   }
-  const b = game.ball;
-  if (b){
+  // Aim guide while parked: a dashed line from the ball to the pointer.
+  if (ready && game.aim && game.ball){
+    const b = game.ball;
+    const ax = game.aim.px, ay = game.aim.py;
+    if (ay < b.y - 6){
+      const ang = Math.atan2(ay - b.y, ax - b.x);
+      uiCtx.save();
+      uiCtx.strokeStyle = dark ? 'rgba(255,214,170,.8)' : 'rgba(120,72,30,.7)';
+      uiCtx.lineWidth = 1.5;
+      uiCtx.setLineDash([5, 5]);
+      uiCtx.beginPath();
+      uiCtx.moveTo(b.x, b.y);
+      uiCtx.lineTo(ax, ay);
+      uiCtx.stroke();
+      uiCtx.setLineDash([]);
+      uiCtx.beginPath();
+      uiCtx.moveTo(ax, ay);
+      uiCtx.lineTo(ax - Math.cos(ang - 0.45) * 14, ay - Math.sin(ang - 0.45) * 14);
+      uiCtx.moveTo(ax, ay);
+      uiCtx.lineTo(ax - Math.cos(ang + 0.45) * 14, ay - Math.sin(ang + 0.45) * 14);
+      uiCtx.stroke();
+      uiCtx.restore();
+    }
+  }
+  // Balls, with a short fading trail so the motion reads at a glance.
+  for (const b of game.balls){
+    if (b.trail && b.trail.length > 2){
+      const n = b.trail.length / 2;
+      for (let i = 0; i < n; i++){
+        const k = (i + 1) / n;
+        uiCtx.beginPath();
+        uiCtx.arc(b.trail[i * 2], b.trail[i * 2 + 1], b.r * k * 0.7, 0, Math.PI * 2);
+        uiCtx.fillStyle = 'rgba(226,106,52,' + (0.20 * k).toFixed(3) + ')';
+        uiCtx.fill();
+      }
+    }
     const c = THEME.brand;
     uiCtx.beginPath();
     uiCtx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
@@ -1647,16 +2031,56 @@ function drawGameOverlay(){
     uiCtx.fillStyle = 'rgba(255,248,238,.75)';
     uiCtx.fill();
   }
+  // Pickups: little coloured capsules with a one-character label.
+  for (const u of game.powerups){
+    uiCtx.beginPath();
+    if (uiCtx.roundRect) uiCtx.roundRect(u.x - u.r, u.y - u.r * 0.72, u.r * 2, u.r * 1.44, u.r * 0.72);
+    else uiCtx.rect(u.x - u.r, u.y - u.r * 0.72, u.r * 2, u.r * 1.44);
+    uiCtx.fillStyle = u.kind.color;
+    uiCtx.fill();
+    uiCtx.fillStyle = '#fff';
+    uiCtx.font = '700 ' + Math.round(u.r * 1.05) + 'px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+    uiCtx.textAlign = 'center';
+    uiCtx.textBaseline = 'middle';
+    uiCtx.fillText(u.kind.label, u.x, u.y + 0.5);
+    uiCtx.textAlign = 'left';
+    uiCtx.textBaseline = 'alphabetic';
+  }
   if (state.pins){
     uiCtx.fillStyle = dark ? 'rgba(236,228,214,.55)' : 'rgba(60,54,44,.55)';
     uiCtx.font = '12px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif';
     uiCtx.textBaseline = 'alphabetic';
     uiCtx.fillText('剩余 ' + state.pins.left() + ' · 击落 ' + game.score, 18, P.y - 12);
+    const fx = game.fx, nowT = nowSec();
+    const act = [];
+    if (fx.blastMul > 1) act.push('范×' + fmtMul(fx.blastMul));
+    if (fx.paddleUntil > nowT) act.push('板×' + fmtMul(fx.paddleMul) + ' ' + Math.ceil(fx.paddleUntil - nowT) + 's');
+    if (fx.speedUntil > nowT) act.push('速×' + fmtMul(fx.speedMul) + ' ' + Math.ceil(fx.speedUntil - nowT) + 's');
+    if (fx.ballUntil > nowT) act.push('球×' + fmtMul(fx.ballMul) + ' ' + Math.ceil(fx.ballUntil - nowT) + 's');
+    if (fx.reverseUntil > nowT) act.push('反向 ' + Math.ceil(fx.reverseUntil - nowT) + 's');
+    if (game.balls.length > 1) act.push('球×' + game.balls.length);
+    if (act.length) uiCtx.fillText(act.join(' · '), 18, P.y - 30);
+    // Toast line(s) just above the paddle.
+    uiCtx.textAlign = 'center';
+    for (let i = 0; i < game.toasts.length; i++){
+      uiCtx.fillStyle = dark ? 'rgba(255,224,178,.85)' : 'rgba(120,72,30,.85)';
+      uiCtx.fillText(game.toasts[i].text, vw / 2, P.y - 56 - i * 18);
+    }
+    uiCtx.textAlign = 'left';
+  }
+  // Bottom hint while the ball is parked: you can aim the serve.
+  if (ready){
+    uiCtx.fillStyle = dark ? 'rgba(236,228,214,.55)' : 'rgba(60,54,44,.55)';
+    uiCtx.font = '12px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif';
+    uiCtx.textAlign = 'center';
+    uiCtx.fillText('按住往上拖可以瞄准方向，松开发球', vw / 2, vh - 14);
+    uiCtx.textAlign = 'left';
   }
   // Lives, bottom left: one dot each, spent ones left as hollow rings.
   const brand = THEME.brand;
   const dim = dark ? 'rgba(236,228,214,.26)' : 'rgba(60,54,44,.22)';
-  for (let i = 0; i < BALL_LIVES; i++){
+  const lifeSlots = Math.max(BALL_LIVES, game.lives);
+  for (let i = 0; i < lifeSlots; i++){
     const cx = 26 + i * 20, cy = vh - 26;
     uiCtx.beginPath();
     uiCtx.arc(cx, cy, 6, 0, Math.PI * 2);
@@ -1698,7 +2122,11 @@ function frame(ms){
 
 // ── pattern from a picture, and from the logo
 function pixelate(img){
-  const aspect = img.naturalWidth / img.naturalHeight;
+  const rot = state.imgRot * Math.PI / 180;
+  const rc = Math.abs(Math.cos(rot)), rs = Math.abs(Math.sin(rot));
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const bw = iw * rc + ih * rs, bh = iw * rs + ih * rc;
+  const aspect = bw / bh;
   let cols, rows;
   if (state.pattern.logo){
     const target = 1500;
@@ -1722,13 +2150,22 @@ function pixelate(img){
   tmp.width = cols; tmp.height = rows;
   const tctx = tmp.getContext('2d', { willReadFrequently: true });
   tctx.clearRect(0, 0, cols, rows);
-  tctx.drawImage(img, 0, 0, cols, rows);
+  // Scale / rotate / flip live entirely here: the grid is always cols×rows, the picture is what moves.
+  const fit = Math.min(cols / bw, rows / bh) * state.imgScale;
+  tctx.save();
+  tctx.translate(cols / 2, rows / 2);
+  tctx.rotate(rot);
+  tctx.scale(state.flipH ? -1 : 1, state.flipV ? -1 : 1);
+  tctx.drawImage(img, -iw * fit / 2, -ih * fit / 2, iw * fit, ih * fit);
+  tctx.restore();
   const data = tctx.getImageData(0, 0, cols, rows).data;
   const cells = new Uint8Array(cols * rows);
   const colors = new Uint8Array(cols * rows * 3);
   for (let i = 0; i < cols * rows; i++){
-    const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2], a = data[i * 4 + 3];
+    let r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+    const a = data[i * 4 + 3];
     if (a < 40) continue;
+    if (state.invert){ r = 255 - r; g = 255 - g; b = 255 - b; }
     cells[i] = 3;
     // Lift the darkest values so a pin's colour survives its own shadow.
     colors[i * 3] = Math.min(255, 26 + r * 0.92);
@@ -1747,6 +2184,15 @@ const dropEl = document.getElementById('drop');
 const fileEl = document.getElementById('file');
 const colsEl = document.getElementById('cols');
 const colsVal = document.getElementById('colsVal');
+const imgScaleEl = document.getElementById('imgScale');
+const imgScaleVal = document.getElementById('imgScaleVal');
+const imgRotEl = document.getElementById('imgRot');
+const imgRotVal = document.getElementById('imgRotVal');
+const rotLEl = document.getElementById('rotL');
+const rotREl = document.getElementById('rotR');
+const flipHEl = document.getElementById('flipH');
+const flipVEl = document.getElementById('flipV');
+const invertEl = document.getElementById('invert');
 const radiusEl = document.getElementById('radius');
 const radiusVal = document.getElementById('radiusVal');
 const gapEl = document.getElementById('gap');
@@ -1755,6 +2201,9 @@ const fallEl = document.getElementById('fall');
 const powerEl = document.getElementById('power');
 const powerVal = document.getElementById('powerVal');
 const soundEl = document.getElementById('sound');
+const sfxPackEl = document.getElementById('sfxPack');
+const volEl = document.getElementById('vol');
+const volVal = document.getElementById('volVal');
 const ballBtn = document.getElementById('ball');
 const themeBtn = document.getElementById('themeBtn');
 
@@ -1776,7 +2225,7 @@ themeBtn.addEventListener('click', () => {
 });
 
 function toggleCustomRows(on){
-  for (const id of ['colsRow'])
+  for (const id of ['colsRow', 'imgScaleRow', 'imgRotRow', 'imgQuickRow', 'imgFlipRow', 'invertRow'])
     document.getElementById(id).classList.toggle('disabled', !on);
 }
 
@@ -1792,6 +2241,43 @@ function applyPattern(pattern){
   mountPins('sweep');
   updateUploadUI();
 }
+
+// Dragging a slider fires input on every pixel: wait until the value has been still for
+// 150 ms before rebuilding the whole board.
+let repixelTimer = 0;
+function repixel(){
+  clearTimeout(repixelTimer);
+  repixelTimer = setTimeout(() => {
+    if (state.image) applyPattern(pixelate(state.image));
+  }, 150);
+}
+function repixelNow(){
+  clearTimeout(repixelTimer);
+  if (state.image) applyPattern(pixelate(state.image));
+}
+imgScaleEl.addEventListener('input', () => {
+  state.imgScale = Number(imgScaleEl.value) / 100;
+  imgScaleVal.textContent = imgScaleEl.value + '%';
+  repixel();
+});
+imgRotEl.addEventListener('input', () => {
+  state.imgRot = Number(imgRotEl.value);
+  imgRotVal.textContent = imgRotEl.value + '°';
+  repixel();
+});
+function rotateBy(delta){
+  // Keep the slider's −180..180 convention; the quick buttons stack on top of it.
+  const r = ((state.imgRot + delta + 180) % 360 + 360) % 360 - 180;
+  state.imgRot = r === -180 ? 180 : r;
+  imgRotEl.value = String(state.imgRot);
+  imgRotVal.textContent = state.imgRot + '°';
+  repixelNow();
+}
+rotLEl.addEventListener('click', () => rotateBy(-90));
+rotREl.addEventListener('click', () => rotateBy(90));
+flipHEl.addEventListener('change', () => { state.flipH = flipHEl.checked; repixelNow(); });
+flipVEl.addEventListener('change', () => { state.flipV = flipVEl.checked; repixelNow(); });
+invertEl.addEventListener('change', () => { state.invert = invertEl.checked; repixelNow(); });
 
 radiusEl.addEventListener('input', () => {
   KNOCK.radius = Number(radiusEl.value);
@@ -1817,7 +2303,7 @@ colsEl.addEventListener('input', () => {
   if (!state.image){ colsEl.value = state.pattern.cols; return; }
   colsVal.textContent = colsEl.value;
   state.cols = Number(colsEl.value);
-  applyPattern(pixelate(state.image));
+  repixel();
 });
 document.getElementById('logoBtn').addEventListener('click', () => {
   state.image = null;
@@ -1837,13 +2323,34 @@ document.getElementById('reset').addEventListener('click', () => {
 });
 soundEl.addEventListener('change', () => {
   Sound.setEnabled(soundEl.checked);
-  if (soundEl.checked) Sound.resume();
+  if (soundEl.checked) Sound.unlock();
+});
+SFX_PACKS.forEach((p, i) => {
+  const o = document.createElement('option');
+  o.value = String(i);
+  o.textContent = p.name;
+  sfxPackEl.appendChild(o);
+});
+sfxPackEl.addEventListener('change', () => {
+  Sound.setPack(Number(sfxPackEl.value));
+  try { localStorage.setItem('pinboard-sfx', sfxPackEl.value); } catch (_) {}
+});
+volEl.addEventListener('input', () => {
+  const v = Number(volEl.value) / 100;
+  Sound.setVolume(v);
+  volVal.textContent = volEl.value + '%';
+  try { localStorage.setItem('pinboard-volume', volEl.value); } catch (_) {}
 });
 
 function readImageFile(file){
   const img = new Image();
   img.onload = () => {
     URL.revokeObjectURL(img.src);
+    // A new picture starts untransformed.
+    state.imgScale = 1; state.imgRot = 0; state.flipH = false; state.flipV = false; state.invert = false;
+    imgScaleEl.value = '100'; imgScaleVal.textContent = '100%';
+    imgRotEl.value = '0'; imgRotVal.textContent = '0°';
+    flipHEl.checked = false; flipVEl.checked = false; invertEl.checked = false;
     state.image = img;
     const p = pixelate(img);
     state.cols = p.cols;
@@ -1872,14 +2379,13 @@ function pt(e){
 stage.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (!state.pins) return;
+  // Resume the pre-built audio graph right away: nothing heavy happens on this click.
+  Sound.unlock();
   if (game.on){
-    // The ball waits on the paddle: only the "开始" pill sends it off.
+    // The ball waits on the paddle. Press and drag upward to aim; release to fire.
     if (game.phase === 'ready'){
-      const R = startPill(), [x, y] = pt(e);
-      if (x >= R.x - 12 && x <= R.x + R.w + 12 && y >= R.y - 12 && y <= R.y + R.h + 12){
-        launchBall();
-        Sound.ready();
-      }
+      const [x, y] = pt(e);
+      game.aim = { px: x, py: y };
       state.dirty = true;
     }
     return;
@@ -1893,20 +2399,25 @@ stage.addEventListener('pointerdown', e => {
     const cues = [];
     state.pins.pointerDown(x, y, nowSec(), cues);
     for (const cue of cues) Sound.play(Sound.ask(cue, nowSec()));
-    // A person's input lets the Web Audio graph start.
-    Sound.ready();
   }
 });
 stage.addEventListener('pointermove', e => {
   if (!state.pins) return;
   const [x, y] = pt(e);
   if (game.on){
+    if (game.phase === 'ready' && game.aim){
+      game.aim.px = x; game.aim.py = y;
+      state.dirty = true;
+      return;
+    }
     const w = paddleGeom().w;
-    game.paddle.x = x - w / 2;
+    // 反相道具：挡板跟着鼠标镜像移动
+    const mx = nowSec() <= game.fx.reverseUntil ? (vw - panelReserved) - x : x;
+    game.paddle.x = mx - w / 2;
     if (game.phase === 'ready' && game.ball){
       const P = paddleGeom();
       game.ball.x = P.x + P.w / 2;
-      game.ball.y = P.y - game.ball.r - 1;
+      game.ball.y = P.y + P.h - 32 - game.ball.r - 6;
     }
     state.dirty = true;
     return;
@@ -1917,7 +2428,18 @@ stage.addEventListener('pointermove', e => {
 });
 function endPointer(e){
   if (!state.pins) return;
-  if (game.on) return;
+  if (game.on){
+    if (game.phase === 'ready' && game.aim){
+      const b = game.ball;
+      const { px, py } = game.aim;
+      // Only a drag that ends above the parked ball aims; on the paddle or below → random serve.
+      if (b && py < b.y - 6) launchBall(px - b.x, py - b.y);
+      else launchBall();
+      game.aim = null;
+      state.dirty = true;
+    }
+    return;
+  }
   state.pins.pointerUp();
   state.dirty = true;
   if (e.pointerType !== 'mouse') state.pins.pointerLeave();
@@ -1961,6 +2483,18 @@ document.addEventListener('visibilitychange', () => {
 // ── boot
 let bootTheme = 'light';
 try { bootTheme = localStorage.getItem('pinboard-theme') || 'light'; } catch (_) {}
+let bootVol = 100;
+try { bootVol = Number(localStorage.getItem('pinboard-volume')) || 100; } catch (_) {}
+Sound.setVolume(bootVol / 100);
+volEl.value = String(bootVol);
+volVal.textContent = bootVol + '%';
+let bootSfx = 0;
+try { bootSfx = Number(localStorage.getItem('pinboard-sfx')) || 0; } catch (_) {}
+if (bootSfx < 0 || bootSfx >= SFX_PACKS.length) bootSfx = 0;
+Sound.setPack(bootSfx);
+sfxPackEl.value = String(bootSfx);
+// Build the audio graph now, while nothing is waiting on a click: the first knock plays at once.
+try { Sound.prepare(); } catch (_) {}
 claimSpace();
 resize();
 setTheme(bootTheme);
