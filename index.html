@@ -1303,15 +1303,14 @@ window.__sound = Sound;
 
 // ── 音频导入：把用户自己的歌切成小片，每打掉一个方块播放下一片
 const MUSIC = {
-  buffer: null, name: '', gain: 1, pos: 0, grain: 0.05, spacing: 0.075,
-  queue: [], nextAt: 0, enabled: true
+  buffer: null, name: '', gain: 1, pos: 0, grain: 0.1, nextAt: 0, until: 0, enabled: true
 };
 window.__music = MUSIC;
 
-// One full clear of the board plays (roughly) the whole song: grain = duration / pins.
+// 每次切片固定 0.1s，原样播放（不加淡入淡出）；
+// 敲掉方块后只再响 0.5s 就停，不按方块数叠加时长。
 function musicGrain(){
-  // 每条音都是很短的一小片（约 0.05s），一按下去就是正常音量然后很快衰减掉
-  return 0.05;
+  return 0.1;
 }
 function refreshMusic(){
   if (!MUSIC.buffer) return;
@@ -1326,11 +1325,11 @@ function musicLevelRms(buf){
   }
   return Math.sqrt(sum / Math.max(1, n)) || 0.1;
 }
-function queueMusic(count){
+function playMusicFor(seconds){
   if (!MUSIC.enabled || !MUSIC.buffer || !Sound.enabled) return;
-  const room = 40 - MUSIC.queue.length;
-  const n = Math.min(count, room);
-  for (let i = 0; i < n; i++) MUSIC.queue.push(1);
+  const ctx = Sound.ctx;
+  if (!ctx) return;
+  MUSIC.until = Math.max(MUSIC.until, ctx.currentTime + seconds);
 }
 function playMusicSlice(at){
   const buf = MUSIC.buffer, ctx = Sound.ctx;
@@ -1340,37 +1339,34 @@ function playMusicSlice(at){
   const src = ctx.createBufferSource();
   src.buffer = buf;
   const g = ctx.createGain();
-  const level = Math.max(0.0002, MUSIC.gain);
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(level, at + 0.002);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  g.gain.value = Math.max(0.0002, MUSIC.gain);
   src.connect(g); g.connect(Sound.bus);
-  src.start(at, MUSIC.pos, dur + 0.02);
+  src.start(at, MUSIC.pos, dur);
   MUSIC.pos += dur;
   if (MUSIC.pos >= buf.duration - 0.001) MUSIC.pos = 0;
 }
 function pumpMusic(){
   const ctx = Sound.ctx;
-  if (!ctx || !MUSIC.buffer || !MUSIC.queue.length) return;
+  if (!ctx || !MUSIC.buffer) return;
   const now = ctx.currentTime;
   if (MUSIC.nextAt < now) MUSIC.nextAt = now;
+  const horizon = Math.min(MUSIC.until, now + 0.3);
   let guard = 0;
-  while (MUSIC.queue.length && MUSIC.nextAt < now + 0.16 && guard++ < 8){
-    MUSIC.queue.shift();
+  while (MUSIC.nextAt < horizon && guard++ < 8){
     playMusicSlice(MUSIC.nextAt);
-    MUSIC.nextAt += MUSIC.spacing;
+    MUSIC.nextAt += MUSIC.grain;
   }
 }
 function stopMusicQueue(){
-  MUSIC.queue.length = 0;
+  MUSIC.until = 0;
   MUSIC.nextAt = 0;
 }
 function musicTakesCue(cue){
-  return MUSIC.enabled && !!MUSIC.buffer && Sound.enabled && cue.count > 0 &&
-    (cue.kind === 'knock' || cue.kind === 'brick');
+  // 导入音乐后接管所有音效：knock/brick/bounce/paddle/slot 全部用歌的切片。
+  return MUSIC.enabled && !!MUSIC.buffer && Sound.enabled;
 }
 function playCue(cue, now){
-  if (musicTakesCue(cue)){ queueMusic(cue.count); return; }
+  if (musicTakesCue(cue)){ playMusicFor(0.5); return; }
   Sound.play(Sound.ask(cue, now));
 }
 
@@ -2484,7 +2480,7 @@ async function loadMusicFile(file){
     MUSIC.buffer = buf;
     MUSIC.name = file.name;
     MUSIC.gain = Math.max(0.05, Math.min(2.5, 0.09 / musicLevelRms(buf)));
-    MUSIC.pos = 0; MUSIC.nextAt = 0; MUSIC.queue.length = 0;
+    MUSIC.pos = 0; MUSIC.nextAt = 0; MUSIC.until = 0;
     refreshMusic();
     audioBtn.textContent = file.name;
     audioBtn.title = file.name;
@@ -2501,7 +2497,7 @@ async function loadMusicFile(file){
   }
 }
 function clearMusic(){
-  MUSIC.buffer = null; MUSIC.name = ''; MUSIC.queue.length = 0; MUSIC.pos = 0;
+  MUSIC.buffer = null; MUSIC.name = ''; MUSIC.until = 0; MUSIC.pos = 0;
   audioBtn.textContent = '导入音频…'; audioBtn.title = '';
   audioRowEl.hidden = true; audioClearEl.hidden = true;
   audioOnEl.checked = false; MUSIC.enabled = false;
